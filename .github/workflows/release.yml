@@ -1,4 +1,4 @@
-name: Linux AppImage
+name: Release
 
 on:
   workflow_dispatch:
@@ -53,19 +53,93 @@ jobs:
           name: Manuscriptic-linux-${{ matrix.arch }}
           path: src-tauri/target/release/bundle/appimage/*.AppImage
 
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - run: npm ci
+
+      - name: Build DMG
+        run: |
+          npx tauri build --bundles dmg
+          version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          mkdir -p out
+          cp src-tauri/target/release/bundle/dmg/*.dmg "out/Manuscriptic_${version}_mac_aarch64.dmg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Manuscriptic-mac-aarch64
+          path: out/*.dmg
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            arch: x64
+          - target: aarch64-pc-windows-msvc
+            arch: arm64
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+          key: ${{ matrix.target }}
+
+      - run: npm ci
+
+      - name: Build installer
+        run: |
+          npx tauri build --target ${{ matrix.target }} --bundles nsis
+          version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          mkdir -p out
+          cp src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe "out/manuscriptic-${version}-windows-${{ matrix.arch }}.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Manuscriptic-windows-${{ matrix.arch }}
+          path: out/*.exe
+
   release:
-    needs: appimage
+    needs: [appimage, macos, windows]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-22.04
     steps:
-      - name: Download AppImages
+      - name: Download the builds
         uses: actions/download-artifact@v4
         with:
-          pattern: Manuscriptic-linux-*
+          pattern: Manuscriptic-*
           path: dist
           merge-multiple: true
 
-      - name: Attach AppImages to the release
+      - name: Attach the builds to the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -77,6 +151,12 @@ jobs:
             exit 1
           fi
           files=()
+          mapfile -t others < <(find dist -type f \( -name '*.dmg' -o -name '*.exe' \) | sort)
+          if [[ ${#others[@]} -ne 3 ]]; then
+            echo "::error::Expected a Mac DMG and two Windows installers, found ${#others[@]}."
+            exit 1
+          fi
+          files+=("${others[@]}")
           for src in "${found[@]}"; do
             base="$(basename "$src")"
             dir="$(dirname "$src")"
