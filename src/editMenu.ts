@@ -5,7 +5,7 @@ import { sendMenuCommand } from "./menuCommand";
 function commandItem(
   id: string,
   text: string,
-  name: "new-scene" | "new-section" | "trash" | "find" | "find-next" | "find-previous" | "replace",
+  name: "new-scene" | "new-section" | "trash" | "find" | "find-next" | "find-previous" | "replace" | "smarten-punctuation",
   accelerator?: string,
 ) {
   return MenuItem.new({
@@ -27,6 +27,7 @@ export async function editCommandItems(): Promise<{ items: Array<MenuItem | Pred
   const findNext = await commandItem("edit-find-next", "Find Next", "find-next", "CmdOrCtrl+G");
   const findPrevious = await commandItem("edit-find-previous", "Find Previous", "find-previous", "CmdOrCtrl+Shift+G");
   const replace = await commandItem("edit-replace", "Replace…", "replace", "CmdOrCtrl+Alt+F");
+  const smarten = await commandItem("edit-smarten-punctuation", "Smarten Punctuation", "smarten-punctuation");
 
   function sync() {
     const current = commands();
@@ -41,8 +42,13 @@ export async function editCommandItems(): Promise<{ items: Array<MenuItem | Pred
     void findNext.setEnabled(searching);
     void findPrevious.setEnabled(searching);
     void replace.setEnabled(searching);
+    void smarten.setEnabled(current.smartenPunctuation !== null);
   }
 
   const separator = await PredefinedMenuItem.new({ item: "Separator" });
-  return { items: [scene, section, trash, separator, find, findNext, findPrevious, replace], sync };
+  const quotesSeparator = await PredefinedMenuItem.new({ item: "Separator" });
+  return {
+    items: [scene, section, trash, separator, find, findNext, findPrevious, replace, quotesSeparator, smarten],
+    sync,
+  };
 }

@@ -28,6 +28,7 @@ import { dictionarySpellcheckKey, isMisspelled, projectDictionary, suggestionCas
 import { reportFailure } from "./failures";
 import { spellingSuggestions } from "./storage";
 import { FontChoice, useAvailableFonts } from "./FontChoice.tsx";
+import { smartenIn, smartPunctuation } from "./smartQuotes.ts";
 
 type SceneEditorProps = {
   title: string;
@@ -52,7 +53,7 @@ type WordMenu = {
   suggestions: string[];
 };
 
-const extensions = [...documentExtensions, projectDictionary];
+const extensions = [...documentExtensions, projectDictionary, smartPunctuation];
 
 export default function SceneEditor({
   title,
@@ -214,6 +215,14 @@ export default function SceneEditor({
       },
       redo: () => {
         editor.chain().focus().redo().run();
+      },
+      smartenPunctuation: () => {
+        const { empty, from, to } = editor.state.selection;
+        const tr = smartenIn(editor.state, empty ? 0 : from, empty ? editor.state.doc.content.size : to);
+        if (tr) {
+          editor.view.dispatch(tr);
+        }
+        editor.commands.focus();
       },
       align: paragraphAlign,
       applyAlign: (align) => {

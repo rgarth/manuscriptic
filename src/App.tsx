@@ -243,6 +243,9 @@ export default function App() {
       case "replace":
         commands().replace?.();
         return;
+      case "smarten-punctuation":
+        commands().smartenPunctuation?.();
+        return;
       case "undo":
         commands().undo?.();
         return;
