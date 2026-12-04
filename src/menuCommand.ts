@@ -32,6 +32,7 @@ export type MenuCommand =
   | { name: "find-next" }
   | { name: "find-previous" }
   | { name: "replace" }
+  | { name: "smarten-punctuation" }
   | { name: "undo" }
   | { name: "redo" }
   | { name: "format"; command: SceneCommand }
@@ -61,6 +62,7 @@ export function menuCommand(value: unknown): MenuCommand | null {
     case "find-next":
     case "find-previous":
     case "replace":
+    case "smarten-punctuation":
     case "undo":
     case "redo":
       return { name: value.name };
