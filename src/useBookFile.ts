@@ -24,6 +24,17 @@ import {
   restoredScene,
   withoutSnapshot,
 } from "./bookSession";
+import {
+  keptNotice,
+  reloadedNotice,
+  diskVerdict,
+  sameStamp,
+  settleStep,
+  slept,
+  startSettling,
+  watchEveryMs,
+  type BookStamp,
+} from "./diskWatch";
 import { failureMessage } from "./failures";
 import { createBookLock, heldElsewhere } from "./bookLock";
 import {
@@ -39,7 +50,16 @@ import { createFontRemap, type FontRemapPending } from "./fontRemap.ts";
 import { findNode, firstDocumentId, openFolders, setView, type ProjectFile } from "./model/project";
 import { pickNovelSaveAs, pickNovelToOpen, pickScrivenerProject, resolveDirectory } from "./novelFile";
 import { projectFromScrivener, scrivenerTitle } from "./scrivener/import";
-import { bookIsOpen, fileExists, raiseBookWindow, readBook, readHistory, readScrivener, writeBook } from "./storage";
+import {
+  bookIsOpen,
+  bookStamp,
+  fileExists,
+  raiseBookWindow,
+  readBook,
+  readHistory,
+  readScrivener,
+  writeBook,
+} from "./storage";
 import { clearBookQuery, openBookWindow, tauriAvailable } from "./windows";
 
 export type SaveState = "saved" | "dirty" | "saving" | "error";
@@ -55,6 +75,7 @@ export function useBookFile(showNotice: Notice) {
   const [history, setHistory] = useState<BookHistory | null>(null);
   const [answerImportMatter, setAnswerImportMatter] = useState<((choice: boolean | null) => void) | null>(null);
   const [fontRemap, setFontRemap] = useState<FontRemapPending | null>(null);
+  const [checking, setChecking] = useState(false);
 
   const skipNextSave = useRef(true);
   const generation = useRef(0);
@@ -66,6 +87,9 @@ export function useBookFile(showNotice: Notice) {
   const storedFiles = useRef<BookFiles | null>(null);
   const disk = useRef<DiskHistory>({ phase: "absent" });
   const fileBusy = useRef(false);
+  const stamp = useRef<BookStamp | null>(null);
+  const lastLook = useRef(Date.now());
+  const checkingRef = useRef(false);
   const noticeRef = useRef(showNotice);
   noticeRef.current = showNotice;
   const api = useRef({
@@ -120,6 +144,134 @@ export function useBookFile(showNotice: Notice) {
     disk.current = text !== undefined ? { phase: "ready", history: bookHistory, text } : { phase: "absent" };
   }
 
+  async function stampOf(path: string): Promise<BookStamp | null> {
+    if (!tauriAvailable()) {
+      return null;
+    }
+    try {
+      return await bookStamp(path);
+    } catch {
+      return null;
+    }
+  }
+
+  async function noteStamp(path: string) {
+    stamp.current = await stampOf(path);
+  }
+
+  /** Runs a disk task in turn with saves, so a window never mistakes its own save for someone else's. */
+  function serial<T>(task: () => Promise<T>): Promise<T> {
+    const run = saveQueue.current.then(task, task);
+    saveQueue.current = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  function hasUnsavedEdits(): boolean {
+    const current = projectRef.current;
+    const bookHistory = historyRef.current;
+    if (!current || !bookHistory) {
+      return false;
+    }
+    return planSave(storedFiles.current, filesForSave(current, bookHistory), disk.current).rewrite;
+  }
+
+  /**
+   * Compares the book on disk with the copy this window last read or wrote. When another computer has
+   * replaced it, a window with nothing unsaved shows the newer copy. A window with unsaved edits keeps
+   * them as a snapshot in the newer copy before showing it, so neither computer's work is lost.
+   * Returns true when the book on disk was the one this window expected.
+   */
+  async function matchDisk(path: string, force = false): Promise<boolean> {
+    if (!tauriAvailable() || filePathRef.current !== path || disk.current.phase === "unread") {
+      return true;
+    }
+    const seen = await stampOf(path);
+    if (seen === null || (!force && sameStamp(seen, stamp.current))) {
+      return true;
+    }
+    const opened = await readWholeBook(path);
+    if (filePathRef.current !== path) {
+      return true;
+    }
+    const current = projectRef.current;
+    const bookHistory = historyRef.current;
+    const verdict = diskVerdict(storedFiles.current, opened.files, hasUnsavedEdits());
+    if (verdict === "same") {
+      stamp.current = seen;
+      return true;
+    }
+    if (verdict === "history") {
+      // Only the snapshots changed elsewhere. Take them, and keep any edits made here for the next save.
+      rememberDisk(opened.files, opened.history);
+      stamp.current = seen;
+      historyRef.current = opened.history;
+      setHistory(opened.history);
+      return false;
+    }
+    if (!force && bookLock.lost()) {
+      return false;
+    }
+    if (verdict === "reload" || !current || !bookHistory) {
+      cancelSave();
+      rememberDisk(opened.files, opened.history);
+      stamp.current = seen;
+      showBook(opened.project, path, opened.history);
+      noteSaved();
+      noticeRef.current(reloadedNotice);
+      return false;
+    }
+    const at = Date.now();
+    const kept = recordedSnapshot(opened.history, current, "manual", at, crypto.randomUUID()) ?? opened.history;
+    const files = filesToSave(opened.project, kept);
+    cancelSave();
+    await writeBook(path, files, [], true);
+    rememberDisk(files, kept);
+    await noteStamp(path);
+    showBook(opened.project, path, kept);
+    noteSaved();
+    noticeRef.current(keptNotice(new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })));
+    return false;
+  }
+
+  /**
+   * After the computer wakes, the window is read-only until the book file has been quiet for a moment, so a
+   * sync service has a chance to bring a newer copy before anything typed here can be saved over it.
+   */
+  async function checkAfterWake(path: string) {
+    if (checkingRef.current) {
+      return;
+    }
+    checkingRef.current = true;
+    lastLook.current = Date.now();
+    setChecking(true);
+    let expected = false;
+    try {
+      let settling = startSettling(Date.now(), await stampOf(path));
+      for (;;) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1_000));
+        const step = settleStep(settling, Date.now(), await stampOf(path));
+        settling = step.settling;
+        if (step.done) {
+          break;
+        }
+      }
+      expected = await serial(() => matchDisk(path));
+    } catch (error: unknown) {
+      noticeRef.current(error, "Could not check the book on disk.");
+    } finally {
+      lastLook.current = Date.now();
+      checkingRef.current = false;
+      setChecking(false);
+    }
+    if (expected && filePathRef.current === path && hasUnsavedEdits()) {
+      // Edits made before the lid closed, on the copy that is still the latest.
+      void enqueueSave(generation.current);
+    }
+  }
+
   function enqueueSave(saveGeneration: number): Promise<void> {
     const path = filePathRef.current;
     const current = projectRef.current;
@@ -133,6 +285,14 @@ export function useBookFile(showNotice: Notice) {
     }
     if (bookLock.blockSave()) {
       noticeRef.current(heldElsewhere);
+      return Promise.resolve();
+    }
+    if (checkingRef.current) {
+      return Promise.resolve();
+    }
+    if (tauriAvailable() && slept(lastLook.current, Date.now())) {
+      // A save timer that was waiting when the lid closed fires first thing on waking. Check the disk before it writes.
+      void checkAfterWake(path);
       return Promise.resolve();
     }
     const started = disk.current;
@@ -151,7 +311,11 @@ export function useBookFile(showNotice: Notice) {
       if (!(await bookLock.stillOurs(path))) {
         throw new Error(heldElsewhere);
       }
+      if (!(await matchDisk(path))) {
+        return;
+      }
       await writeBook(path, patch.files, patch.keep, true);
+      await noteStamp(path);
       const remembered = rememberSave(storedFiles.current, next, started, disk.current, bookHistory);
       storedFiles.current = remembered.files;
       disk.current = remembered.disk;
@@ -271,6 +435,7 @@ export function useBookFile(showNotice: Notice) {
     historyRef.current = null;
     filePathRef.current = null;
     storedFiles.current = null;
+    stamp.current = null;
     disk.current = { phase: "absent" };
     setHistory(null);
     setFilePath(null);
@@ -288,11 +453,21 @@ export function useBookFile(showNotice: Notice) {
   }
 
   async function reloadSavedBook(path: string) {
+    if (hasUnsavedEdits()) {
+      // Taking the lock back must not throw away what was typed here. Keep it, as a snapshot if the book moved on.
+      if (await matchDisk(path, true)) {
+        window.setTimeout(() => void enqueueSave(generation.current), 0);
+      }
+      await fontRemapCtl.settle(path);
+      return;
+    }
+    const seen = await stampOf(path);
     const opened = await readWholeBook(path);
     if (filePathRef.current !== path) {
       return;
     }
     rememberDisk(opened.files, opened.history);
+    stamp.current = seen;
     showBook(opened.project, path, opened.history);
     await fontRemapCtl.settle(path);
   }
@@ -331,6 +506,7 @@ export function useBookFile(showNotice: Notice) {
       setReady(true);
       return;
     }
+    const seen = await stampOf(path);
     const files = await readBook(path);
     const opened = bookFromFiles(files);
     if (!opened) {
@@ -339,6 +515,7 @@ export function useBookFile(showNotice: Notice) {
     const pending = emptyHistory(files);
     disk.current = { phase: "unread" };
     storedFiles.current = files;
+    stamp.current = seen;
     showBook(opened, path, pending);
     bookLock.held();
     try {
@@ -372,6 +549,7 @@ export function useBookFile(showNotice: Notice) {
       return;
     }
     rememberDisk(created.files, created.history);
+    await noteStamp(path);
     showBook(created.project, path, created.history);
     bookLock.held();
     await fontRemapCtl.settle(path);
@@ -604,6 +782,7 @@ export function useBookFile(showNotice: Notice) {
         await bookLock.release(previous);
       }
       rememberDisk(files, historyRef.current);
+      await noteStamp(path);
       filePathRef.current = path;
       skipNextSave.current = true;
       setFilePath(path);
@@ -623,6 +802,29 @@ export function useBookFile(showNotice: Notice) {
       return;
     }
     return bookLock.watch(filePath);
+  }, [filePath]);
+
+  useEffect(() => {
+    if (!filePath || !tauriAvailable()) {
+      return;
+    }
+    lastLook.current = Date.now();
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      const asleep = slept(lastLook.current, now);
+      lastLook.current = now;
+      if (asleep) {
+        void checkAfterWake(filePath);
+        return;
+      }
+      if (checkingRef.current) {
+        return;
+      }
+      void serial(() => matchDisk(filePath)).catch((error: unknown) => {
+        noticeRef.current(error, "Could not check the book on disk.");
+      });
+    }, watchEveryMs);
+    return () => window.clearInterval(timer);
   }, [filePath]);
 
   useEffect(() => {
@@ -661,6 +863,7 @@ export function useBookFile(showNotice: Notice) {
     history,
     saveState,
     saveError,
+    checking,
     loadBook,
     openRecentBook,
     createBook,
@@ -675,6 +878,16 @@ export function useBookFile(showNotice: Notice) {
     },
     onWindowFocus() {
       bookLock.onFocus();
+      const path = filePathRef.current;
+      if (path && !checkingRef.current) {
+        if (slept(lastLook.current, Date.now())) {
+          void checkAfterWake(path);
+        } else {
+          void serial(() => matchDisk(path)).catch((error: unknown) => {
+            noticeRef.current(error, "Could not check the book on disk.");
+          });
+        }
+      }
     },
     hasBook: () => filePathRef.current !== null,
     leaveBook,

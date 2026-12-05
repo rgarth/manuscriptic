@@ -997,3 +997,8 @@ input:focus-visible {
   letter-spacing: -0.02em;
 }
 
+
+/* Wraps the desk so it can be made inert while the book is checked after waking; it adds no box of its own. */
+.desk-frame {
+  display: contents;
+}
