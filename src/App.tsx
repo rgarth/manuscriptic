@@ -33,6 +33,14 @@ export default function App() {
 
   const file = useBookFile(showNotice);
   const project = file.project;
+  const checking = useRef(false);
+  checking.current = file.checking;
+
+  useEffect(() => {
+    if (file.checking && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  }, [file.checking]);
   const selectedId = project?.view.selectedId ?? null;
 
   useEffect(() => {
@@ -316,7 +324,7 @@ export default function App() {
     let unlisten: (() => void) | undefined;
     void listen("manuscriptic-command", (event) => {
       const command = menuCommand(event.payload);
-      if (!command || !document.hasFocus()) {
+      if (!command || !document.hasFocus() || checking.current) {
         return;
       }
       runMenu.current(command);
@@ -383,6 +391,7 @@ export default function App() {
 
   return (
     <>
+      <div className="desk-frame" inert={file.checking}>
       <Desk
       project={project}
       history={file.history}
@@ -405,9 +414,21 @@ export default function App() {
       onRestoreScene={file.restoreSnapshotScene}
       onDeleteSnapshot={file.removeSnapshot}
     />
+      </div>
+      {file.checking ? <CheckingDialog /> : null}
       {importMatter}
       {fontRemap}
     </>
+  );
+}
+
+function CheckingDialog() {
+  return (
+    <div className="dialog-backdrop">
+      <div className="dialog" role="alertdialog" aria-modal="true" aria-label="Checking the book">
+        <p>Checking this is the latest copy of the book. It will open for editing in a moment.</p>
+      </div>
+    </div>
   );
 }
 

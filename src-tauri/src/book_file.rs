@@ -14,6 +14,30 @@ pub fn file_exists(path: String) -> bool {
     Path::new(&path).is_file()
 }
 
+/// When the book file last changed and how big it is. Cheap enough to ask every few seconds, so a window
+/// can tell that another computer or a sync service has replaced the book under it.
+#[derive(serde::Serialize, PartialEq, Debug)]
+pub struct BookStamp {
+    modified: i64,
+    size: u64,
+}
+
+#[tauri::command]
+pub fn book_stamp(path: String) -> Option<BookStamp> {
+    stamp_of(Path::new(&path))
+}
+
+fn stamp_of(path: &Path) -> Option<BookStamp> {
+    let meta = fs::metadata(path).ok()?;
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis() as i64;
+    Some(BookStamp { modified, size: meta.len() })
+}
+
 #[tauri::command]
 pub fn read_book(path: String) -> Result<BTreeMap<String, String>, String> {
     let file = File::open(&path).map_err(|err| err.to_string())?;
@@ -264,6 +288,18 @@ mod tests {
         let mut archive = ZipArchive::new(archive_file).unwrap();
         let history = archive.by_name("history.json").unwrap();
         assert_eq!(history.compression(), CompressionMethod::Stored);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_stamp_changes_when_the_book_is_replaced() {
+        let dir = book_dir();
+        let path = dir.join("Castus.manuscriptic");
+        assert_eq!(super::stamp_of(&path), None);
+        fs::write(&path, "one").unwrap();
+        let first = super::stamp_of(&path).unwrap();
+        fs::write(&path, "a longer book").unwrap();
+        assert_ne!(super::stamp_of(&path).unwrap(), first);
         fs::remove_dir_all(dir).unwrap();
     }
 

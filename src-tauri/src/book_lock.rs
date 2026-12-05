@@ -38,6 +38,10 @@ struct Hold {
     holder: String,
 }
 
+/// An open window checks in every 30 seconds. A lock that has not checked in for this long was left by a
+/// quit, a crash, or a computer that went to sleep, so it no longer counts on any computer.
+const STALE_AFTER_MS: i64 = 10 * 60 * 1000;
+
 static LOCK_IO: Mutex<()> = Mutex::new(());
 static HOLDS: Mutex<Vec<Hold>> = Mutex::new(Vec::new());
 
@@ -127,8 +131,9 @@ pub fn book_is_open(app: AppHandle, path: String) -> Result<bool, String> {
         return Ok(true);
     }
     let machine = machine_id(&app)?;
+    let now = now_ms();
     for lock in lock_candidates(Path::new(&path)) {
-        if live_lock(read_lock(&lock).as_ref(), &machine, process_alive) {
+        if live_lock(read_lock(&lock).as_ref(), &machine, now, process_alive) {
             return Ok(true);
         }
     }
@@ -157,6 +162,15 @@ pub fn release_window(label: &str) {
     }
 }
 
+/// Command+Q ends the app without closing its windows one by one, so every lock it holds is released here.
+pub fn release_all() {
+    let _guard = lock_io();
+    let gone = std::mem::take(&mut *holds());
+    for hold in gone {
+        let _ = release_holder(Path::new(&hold.path), &hold.holder);
+    }
+}
+
 fn claim_with(
     book: &Path,
     holder: &str,
@@ -168,7 +182,7 @@ fn claim_with(
 ) -> Result<LockState, String> {
     let path = lock_path(book);
     let record = read_lock(&path);
-    match classify(record.as_ref(), machine_id, holder, alive) {
+    match classify(record.as_ref(), machine_id, holder, now, alive) {
         Classified::Free | Classified::Stale => {
             write_lock(book, holder, machine_id, pid, computer, now, now)?;
             Ok(LockState::Ours)
@@ -189,6 +203,7 @@ fn classify(
     record: Option<&BookLockRecord>,
     machine_id: &str,
     holder: &str,
+    now: i64,
     alive: impl Fn(u32) -> bool,
 ) -> Classified {
     let Some(record) = record else {
@@ -197,7 +212,7 @@ fn classify(
     if record.holder == holder {
         return Classified::Ours(record.clone());
     }
-    if record.machine_id == machine_id && !alive(record.pid) {
+    if gone_quiet(record, now) || (record.machine_id == machine_id && !alive(record.pid)) {
         return Classified::Stale;
     }
     Classified::Held(record.clone())
@@ -256,11 +271,15 @@ fn release_holder(book: &Path, holder: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn live_lock(record: Option<&BookLockRecord>, machine_id: &str, alive: impl Fn(u32) -> bool) -> bool {
+fn live_lock(record: Option<&BookLockRecord>, machine_id: &str, now: i64, alive: impl Fn(u32) -> bool) -> bool {
     let Some(record) = record else {
         return false;
     };
-    record.machine_id != machine_id || alive(record.pid)
+    !gone_quiet(record, now) && (record.machine_id != machine_id || alive(record.pid))
+}
+
+fn gone_quiet(record: &BookLockRecord, now: i64) -> bool {
+    now - record.seen > STALE_AFTER_MS
 }
 
 fn lock_candidates(book: &Path) -> Vec<PathBuf> {
@@ -399,21 +418,24 @@ mod tests {
     #[test]
     fn a_dead_lock_from_this_machine_is_a_crash() {
         let record = sample("holder-a", "machine", 40, 1_000);
-        let class = classify(Some(&record), "machine", "holder-b", |_| false);
+        let class = classify(Some(&record), "machine", "holder-b", 2_000, |_| false);
         assert!(matches!(class, Classified::Stale));
     }
 
     #[test]
-    fn an_hour_old_lock_from_another_computer_is_not_taken() {
+    fn a_lock_from_another_computer_counts_until_it_stops_checking_in() {
         let dir = std::env::temp_dir().join(format!("manuscriptic-lock-old-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let book = dir.join("Castus.manuscriptic");
         write_lock(&book, "holder-a", "other", 40, "Kitchen", 5_000, 5_000).unwrap();
-        let hour_later = 5_000 + 60 * 60 * 1000;
-        let held = claim_with(&book, "holder-b", "machine", 9, "Desk", hour_later, |_| true).unwrap();
+        let soon = 5_000 + 5 * 60 * 1000;
+        let held = claim_with(&book, "holder-b", "machine", 9, "Desk", soon, |_| true).unwrap();
         assert!(matches!(held, super::LockState::Held { computer, .. } if computer == "Kitchen"));
-        let still = fs::read_to_string(lock_path(&book)).unwrap();
-        assert!(still.contains("holder-a"));
+        assert!(fs::read_to_string(lock_path(&book)).unwrap().contains("holder-a"));
+        let hour_later = 5_000 + 60 * 60 * 1000;
+        let taken = claim_with(&book, "holder-b", "machine", 9, "Desk", hour_later, |_| true).unwrap();
+        assert!(matches!(taken, super::LockState::Ours));
+        assert!(fs::read_to_string(lock_path(&book)).unwrap().contains("holder-b"));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -463,10 +485,11 @@ mod tests {
     #[test]
     fn a_live_lock_blocks_a_new_book_and_a_dead_one_does_not() {
         let live = sample("holder-a", "machine", 40, 1_000);
-        assert!(live_lock(Some(&live), "machine", |_| true));
-        assert!(!live_lock(Some(&live), "machine", |_| false));
-        assert!(live_lock(Some(&live), "other", |_| false));
-        assert!(!live_lock(None, "machine", |_| true));
+        assert!(live_lock(Some(&live), "machine", 2_000, |_| true));
+        assert!(!live_lock(Some(&live), "machine", 2_000, |_| false));
+        assert!(live_lock(Some(&live), "other", 2_000, |_| false));
+        assert!(!live_lock(None, "machine", 2_000, |_| true));
+        assert!(!live_lock(Some(&live), "other", 2_000 + 60 * 60 * 1000, |_| true));
     }
 
     fn sample(holder: &str, machine: &str, pid: u32, seen: i64) -> BookLockRecord {

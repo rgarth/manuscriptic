@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { BookLock } from "./bookLock.ts";
+import type { BookStamp } from "./diskWatch.ts";
 
 export function listFonts(): Promise<string[]> {
   return invoke<string[]>("list_fonts");
@@ -15,6 +16,10 @@ export function documentsDirectory(): Promise<string> {
 
 export function readBook(path: string): Promise<Record<string, string>> {
   return invoke<Record<string, string>>("read_book", { path });
+}
+
+export function bookStamp(path: string): Promise<BookStamp | null> {
+  return invoke<BookStamp | null>("book_stamp", { path });
 }
 
 export function readScrivener(path: string): Promise<{

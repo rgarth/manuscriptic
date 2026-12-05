@@ -10,11 +10,11 @@ use std::sync::{Condvar, Mutex};
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use book_file::{file_exists, read_book, read_history, write_book, write_export};
+use book_file::{book_stamp, file_exists, read_book, read_history, write_book, write_export};
 use open_file::open_compiled;
 use scrivener::read_scrivener;
 use book_lock::{
-    book_is_open, claim_book_lock, raise_book_window, refresh_book_lock, release_book_lock,
+    book_is_open, claim_book_lock, raise_book_window, refresh_book_lock, release_all, release_book_lock,
     release_window, take_book_lock,
 };
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
@@ -49,6 +49,7 @@ pub fn run() {
             read_font,
             documents_directory,
             read_book,
+            book_stamp,
             read_history,
             write_book,
             write_export,
@@ -84,6 +85,7 @@ pub fn run() {
 fn open_requested_books(app: &tauri::AppHandle, event: tauri::RunEvent) {
     match event {
         tauri::RunEvent::MainEventsCleared => settle_launch(),
+        tauri::RunEvent::Exit => release_all(),
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
         tauri::RunEvent::Opened { urls } => note_or_open(app, urls),
         #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
