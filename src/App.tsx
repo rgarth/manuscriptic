@@ -77,8 +77,9 @@ export default function App() {
         preloadSceneEditor();
         try {
           await file.loadBook(first);
-        } catch {
+        } catch (error: unknown) {
           if (!cancelled) {
+            showNotice(error, "Could not open that novel.");
             file.markReady();
           }
         }

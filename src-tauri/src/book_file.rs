@@ -25,7 +25,9 @@ pub fn read_book(path: String) -> Result<BTreeMap<String, String>, String> {
         if name == HISTORY_FILE {
             continue;
         }
-        if !safe_entry(&name) {
+        // Zip tools add folder entries such as "scenes/"; their trailing slash is not an unsafe empty part.
+        let checked = if entry.is_dir() { name.trim_end_matches('/') } else { name.as_str() };
+        if !safe_entry(checked) {
             return Err(format!("The book contains an unsafe path: {name}"));
         }
         if entry.is_dir() {
@@ -262,6 +264,41 @@ mod tests {
         let mut archive = ZipArchive::new(archive_file).unwrap();
         let history = archive.by_name("history.json").unwrap();
         assert_eq!(history.compression(), CompressionMethod::Stored);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_book_with_folder_entries_still_opens() {
+        let dir = book_dir();
+        let path = dir.join("Castus.manuscriptic");
+        let mut stored = ZipWriter::new(File::create(&path).unwrap());
+        let plain = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        stored.start_file("binder.json", plain).unwrap();
+        stored.write_all(b"{\"title\":\"Castus\"}\n").unwrap();
+        stored.add_directory("scenes/", plain).unwrap();
+        stored.start_file("scenes/opening.prose", plain).unwrap();
+        stored.write_all(b"p One\n").unwrap();
+        stored.finish().unwrap();
+
+        let read = read_book(path.to_string_lossy().to_string()).unwrap();
+        assert_eq!(read.get("scenes/opening.prose").unwrap(), "p One\n");
+        assert!(!read.contains_key("scenes/"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_unsafe_folder_entry_is_still_refused() {
+        let dir = book_dir();
+        let path = dir.join("Castus.manuscriptic");
+        let mut stored = ZipWriter::new(File::create(&path).unwrap());
+        let plain = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        stored.start_file("binder.json", plain).unwrap();
+        stored.write_all(b"{\"title\":\"Castus\"}\n").unwrap();
+        stored.add_directory("scenes/../", plain).unwrap();
+        stored.finish().unwrap();
+
+        let refused = read_book(path.to_string_lossy().to_string());
+        assert!(refused.unwrap_err().contains("unsafe path"));
         fs::remove_dir_all(dir).unwrap();
     }
 
