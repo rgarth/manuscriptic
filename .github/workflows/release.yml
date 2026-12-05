@@ -31,6 +31,10 @@ jobs:
             echo "::error::Cargo.toml says $cargo but tauri.conf.json says $app."
             exit 1
           fi
+          if [[ ! -f ".github/release-notes/v$app.md" ]]; then
+            echo "::error::Write the release notes in .github/release-notes/v$app.md first."
+            exit 1
+          fi
           if [[ "${GITHUB_REF_NAME}" != "v$app" ]]; then
             echo "::error::The tag is ${GITHUB_REF_NAME} but the app version is $app. Bump the version or fix the tag."
             exit 1
@@ -144,12 +148,12 @@ jobs:
 
       - run: npm ci
 
-      - name: Build installer
+      - name: Build the app
         run: |
-          npx tauri build --target ${{ matrix.target }} --bundles nsis
+          npx tauri build --target ${{ matrix.target }} --no-bundle
           version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
           mkdir -p out
-          cp src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe "out/manuscriptic-${version}-windows-${{ matrix.arch }}.exe"
+          cp src-tauri/target/${{ matrix.target }}/release/manuscriptic.exe "out/manuscriptic-${version}-windows-${{ matrix.arch }}.exe"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -161,6 +165,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-22.04
     steps:
+      - uses: actions/checkout@v4
+
       - name: Download the builds
         uses: actions/download-artifact@v4
         with:
@@ -198,10 +204,12 @@ jobs:
             fi
           done
           tag="${GITHUB_REF_NAME}"
+          notes=".github/release-notes/${tag}.md"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "${files[@]}" --clobber
+            gh release edit "$tag" --notes-file "$notes"
           else
             gh release create "$tag" "${files[@]}" \
               --title "${tag#v}" \
-              --generate-notes
+              --notes-file "$notes"
           fi
