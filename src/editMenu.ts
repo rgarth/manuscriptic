@@ -1,5 +1,6 @@
 import { MenuItem, PredefinedMenuItem } from "@tauri-apps/api/menu";
 import { commands } from "./commands";
+import { onChange } from "./menuSync";
 import { sendMenuCommand } from "./menuCommand";
 
 function commandItem(
@@ -29,21 +30,32 @@ export async function editCommandItems(): Promise<{ items: Array<MenuItem | Pred
   const replace = await commandItem("edit-replace", "Replace…", "replace", "CmdOrCtrl+Alt+F");
   const smarten = await commandItem("edit-smarten-punctuation", "Smarten Punctuation", "smarten-punctuation");
 
-  function sync() {
-    const current = commands();
-    const open = current.newScene !== null;
-    const searching = current.find !== null;
-    void scene.setEnabled(open);
-    void scene.setText(current.leafLabel);
-    void section.setEnabled(open);
-    void trash.setEnabled(current.removal !== null);
-    void trash.setText(current.removal?.label ?? "Move to Trash");
-    void find.setEnabled(searching);
-    void findNext.setEnabled(searching);
-    void findPrevious.setEnabled(searching);
-    void replace.setEnabled(searching);
-    void smarten.setEnabled(current.smartenPunctuation !== null);
-  }
+  const sync = onChange(
+    () => {
+      const current = commands();
+      return [
+        current.newScene !== null,
+        current.leafLabel,
+        current.removal !== null,
+        current.removal?.label ?? "Move to Trash",
+        current.find !== null,
+        current.smartenPunctuation !== null,
+      ] as const;
+    },
+    ([open, leafLabel, removable, removalLabel, searching, smartens]) => {
+      void scene.setEnabled(open);
+      void scene.setText(leafLabel);
+      void section.setEnabled(open);
+      void trash.setEnabled(removable);
+      void trash.setText(removalLabel);
+      void find.setEnabled(searching);
+      void findNext.setEnabled(searching);
+      void findPrevious.setEnabled(searching);
+      void replace.setEnabled(searching);
+      void smarten.setEnabled(smartens);
+    },
+  );
+
 
   const separator = await PredefinedMenuItem.new({ item: "Separator" });
   const quotesSeparator = await PredefinedMenuItem.new({ item: "Separator" });

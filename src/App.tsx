@@ -336,8 +336,12 @@ export default function App() {
     };
   }, []);
 
+  // Keyed on whether a book is open, not on the book itself: every keystroke
+  // makes a new book, and restarting the timer on each one meant a writer who
+  // kept typing never got an automatic snapshot.
+  const bookOpen = project !== null;
   useEffect(() => {
-    if (!snapshotMinutes || !project) {
+    if (!snapshotMinutes || !bookOpen) {
       return;
     }
     const timer = window.setInterval(() => {
@@ -346,7 +350,7 @@ export default function App() {
     return () => {
       window.clearInterval(timer);
     };
-  }, [snapshotMinutes, project]);
+  }, [snapshotMinutes, bookOpen]);
 
   const gateSettings = dialog === "settings" ? (
     <Settings onClose={() => setDialog(null)} />

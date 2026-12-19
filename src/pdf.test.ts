@@ -457,3 +457,70 @@ test("a variable font is drawn bold when the file has no bold instance", async (
   assert.match(slantedText, /\/Flags 96/);
   assert.match(pageText(slanted).join(""), /Hello/);
 });
+
+function placedWords(pdf: Uint8Array): { x: number; y: number; text: string }[] {
+  const objects = objectsOf(pdf);
+  const map = new Map<string, string>();
+  for (const body of objects.values()) {
+    for (const block of body.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) {
+      for (const item of (block[1] ?? "").matchAll(/<([0-9A-F]+)>\s*<([0-9A-F]+)>/g)) {
+        map.set(item[1] ?? "", decodeUtf16(item[2] ?? ""));
+      }
+    }
+  }
+  const words: { x: number; y: number; text: string }[] = [];
+  for (const body of objects.values()) {
+    for (const block of body.matchAll(/BT([\s\S]*?)ET/g)) {
+      const place = /([\d.-]+) ([\d.-]+) Tm/.exec(block[1] ?? "");
+      const glyphs = [...(block[1] ?? "").matchAll(/<([0-9A-F]{4})>/g)].map((glyph) => map.get(glyph[1] ?? "") ?? "");
+      if (place) {
+        words.push({ x: Number(place[1]), y: Number(place[2]), text: glyphs.join("") });
+      }
+    }
+  }
+  return words;
+}
+
+test("a justified line that ends at a hard line break is not stretched across the page", async () => {
+  const pdf = await compilePdf(
+    document(
+      [
+        {
+          runs: [
+            { kind: "text", text: "Unit 15, 79-81 Union Rd", marks: [] },
+            { kind: "break" },
+            { kind: "text", text: "Penrith, NSW, 2750", marks: [] },
+          ],
+          align: "justify",
+          indent: false,
+          pageBreakBefore: false,
+        },
+      ],
+      { header: [] },
+    ),
+    fonts,
+  );
+  const road = placedWords(pdf).find((word) => word.text === "Rd");
+  assert.ok(road);
+  assert.ok(road.x < 300, `"Rd" was pushed out to x=${road.x}`);
+});
+
+test("a line made by wrapping never starts with the space it wrapped on", async () => {
+  const sentence = Array.from({ length: 12 }, () => "The Notary tensed and looked at Mrs Coote.").join(" ");
+  for (const align of ["left", "justify", "center"] as const) {
+    const pdf = await compilePdf(
+      document([{ runs: [{ kind: "text", text: sentence, marks: [] }], align, indent: false, pageBreakBefore: false }], { header: [] }),
+      fonts,
+    );
+    const rows = new Map<number, { x: number; text: string }[]>();
+    for (const word of placedWords(pdf)) {
+      rows.set(word.y, [...(rows.get(word.y) ?? []), word]);
+    }
+    assert.ok(rows.size > 2);
+    for (const row of rows.values()) {
+      const ordered = row.sort((left, right) => left.x - right.x);
+      assert.notEqual(ordered[0]?.text.trim(), "", `${align} line starts with a space`);
+      assert.notEqual(ordered[ordered.length - 1]?.text.trim(), "", `${align} line ends with a space`);
+    }
+  }
+});

@@ -67,6 +67,30 @@ export function wordCount(doc: EditorDoc): number {
   return count;
 }
 
+// Splits a scene before its top-level block at `index`. Blank paragraphs left
+// at the cut are dropped, and a split that would leave either side without
+// any text is refused.
+export function splitDocAt(doc: EditorDoc, index: number): { before: EditorDoc; after: EditorDoc } | null {
+  const head = doc.content.slice(0, index);
+  const tail = doc.content.slice(index);
+  while (head.length > 0 && blankBlock(head[head.length - 1])) {
+    head.pop();
+  }
+  while (tail.length > 0 && blankBlock(tail[0])) {
+    tail.shift();
+  }
+  const before: EditorDoc = { type: "doc", content: head };
+  const after: EditorDoc = { type: "doc", content: tail };
+  if (!docText(before).trim() || !docText(after).trim()) {
+    return null;
+  }
+  return { before, after };
+}
+
+function blankBlock(block: EditorBlock | undefined): boolean {
+  return block?.type === "paragraph" && !docText({ type: "doc", content: [block] }).trim();
+}
+
 export function parseEditorDoc(value: unknown): EditorDoc | null {
   if (!isRecord(value) || value.type !== "doc") {
     return null;

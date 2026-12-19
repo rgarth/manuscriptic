@@ -1,5 +1,6 @@
 import { CheckMenuItem, MenuItem, Submenu } from "@tauri-apps/api/menu";
 import { commands } from "./commands";
+import { onChange } from "./menuSync";
 import { sendMenuCommand } from "./menuCommand";
 import { alignments } from "./pageLayout";
 import { formatCommandsIn, type SceneCommand } from "./formatCommands";
@@ -24,16 +25,20 @@ export async function createFormatMenu(overrides?: Record<FormatChord, string>):
   );
   const commandsToEnable = [...character, ...lists, ...alignItems];
 
-  function sync() {
-    const current = commands();
-    const enabled = current.format !== null;
-    for (const item of commandsToEnable) {
-      void item.setEnabled(enabled);
-    }
-    for (const [index, item] of alignments.entries()) {
-      void alignItems[index]?.setChecked(item.id === current.align);
-    }
-  }
+  const sync = onChange(
+    () => {
+      const current = commands();
+      return [current.format !== null, current.align] as const;
+    },
+    ([enabled, align]) => {
+      for (const item of commandsToEnable) {
+        void item.setEnabled(enabled);
+      }
+      for (const [index, item] of alignments.entries()) {
+        void alignItems[index]?.setChecked(item.id === align);
+      }
+    },
+  );
 
   const alignMenu = await Submenu.new({ text: "Alignment", items: alignItems });
   const menu = await Submenu.new({

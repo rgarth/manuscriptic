@@ -8,6 +8,7 @@ import {
   insertScene,
   insertSection,
   placeOpened,
+  splitOpened,
   toggleSection,
 } from "./binderActions";
 
@@ -149,6 +150,10 @@ export default function Desk({
                 manuscript={selected.root === "manuscript"}
                 onAddWord={addWord}
                 onRemoveWord={removeWord}
+                onSplit={(blockIndex) => {
+                  const id = selected.node.id;
+                  onProject((current) => splitOpened(current, id, blockIndex));
+                }}
               />
             </Suspense>
           ) : (

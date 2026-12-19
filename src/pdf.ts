@@ -13,6 +13,7 @@ type TextPiece = {
   rise: number;
   underline: boolean;
   strike: boolean;
+  blank: boolean;
 };
 
 type Word = { kind: "break" } | ({ kind: "text" } & TextPiece);
@@ -100,29 +101,36 @@ function wrapParagraph(
   let pieces: TextPiece[] = [];
   let width = 0;
   let limit = contentWidth - indent;
-  function pushLine() {
-    lines.push({ pieces, width, align, indent: lines.length === 0 ? indent : 0 });
+  let wrapped = false;
+  // A line that ends at a hard break or the paragraph's end is never stretched,
+  // and the spaces a soft wrap falls on belong to neither line.
+  function pushLine(ending: boolean) {
+    while (pieces.length > 0 && pieces[pieces.length - 1]?.blank) {
+      width -= pieces.pop()?.shaped.width ?? 0;
+    }
+    lines.push({ pieces, width, align: ending && align === "justify" ? "left" : align, indent: lines.length === 0 ? indent : 0 });
     pieces = [];
     width = 0;
     limit = contentWidth;
   }
   for (const word of words) {
     if (word.kind === "break") {
-      pushLine();
+      pushLine(true);
+      wrapped = false;
       continue;
     }
-    if (pieces.length > 0 && width + word.shaped.width > limit) {
-      pushLine();
+    if (pieces.length > 0 && !word.blank && width + word.shaped.width > limit) {
+      pushLine(false);
+      wrapped = true;
+    }
+    if (pieces.length === 0 && wrapped && word.blank) {
+      continue;
     }
     pieces.push(word);
     width += word.shaped.width;
   }
-  if (pieces.length > 0) {
-    lines.push({ pieces, width, align, indent: lines.length === 0 ? indent : 0 });
-  }
-  const last = lines[lines.length - 1];
-  if (align === "justify" && last) {
-    last.align = "left";
+  if (pieces.length > 0 || lines.length === 0) {
+    pushLine(true);
   }
   return lines;
 }
@@ -151,6 +159,7 @@ function wordsOf(runs: readonly CompileRun[], doc: CompileDocument, book: BookFo
         rise: drawn.rise,
         underline: look.underline,
         strike: look.strike,
+        blank: /^\s+$/.test(part),
       });
     }
   }
@@ -345,7 +354,7 @@ function pageStream(page: Page, left: number, contentWidth: number): string {
 function drawFurniture(item: Furniture, left: number, contentWidth: number, y: number): string {
   return drawLine(
     {
-      pieces: [{ shaped: item.shaped, size: item.size, rise: 0, underline: false, strike: false }],
+      pieces: [{ shaped: item.shaped, size: item.size, rise: 0, underline: false, strike: false, blank: false }],
       width: item.shaped.width,
       align: item.align,
       indent: 0,

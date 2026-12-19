@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { editPreset } from "../bookCompile.ts";
-import { addLeaf, addSection, duplicateDocument, moveToTrash } from "./binder.ts";
-import type { EditorDoc } from "./editorDoc.ts";
+import { addLeaf, addSection, duplicateDocument, moveToTrash, splitDocument } from "./binder.ts";
+import { splitDocAt, type EditorDoc } from "./editorDoc.ts";
 import {
   createNovelProject,
   findNode,
@@ -102,4 +102,47 @@ test("a folder and a trashed scene do not copy", () => {
   assert.equal(duplicateDocument(project, chapterId), null);
   const trashed = moveToTrash(project, sceneId);
   assert.equal(duplicateDocument(trashed, sceneId), null);
+});
+
+function paragraphs(...texts: string[]): EditorDoc {
+  return {
+    type: "doc",
+    content: texts.map((text) => (text ? { type: "paragraph" as const, content: [{ type: "text" as const, text }] } : { type: "paragraph" as const })),
+  };
+}
+
+test("a scene splits before the paragraph clicked and drops the blank lines at the cut", () => {
+  const parts = splitDocAt(paragraphs("One.", "Two.", "", "Three.", "Four."), 2);
+  assert.ok(parts);
+  assert.deepEqual(parts.before, paragraphs("One.", "Two."));
+  assert.deepEqual(parts.after, paragraphs("Three.", "Four."));
+});
+
+test("a split that would leave an empty scene is refused", () => {
+  assert.equal(splitDocAt(paragraphs("One.", "Two."), 0), null);
+  assert.equal(splitDocAt(paragraphs("One.", "Two."), 2), null);
+  assert.equal(splitDocAt(paragraphs("One.", "", ""), 1), null);
+});
+
+test("splitting a scene moves the rest into a new scene on the next row", () => {
+  const { project, chapterId, sceneId } = chapteredBook();
+  const long = setDocumentContent(project, sceneId, paragraphs("Castus waited.", "The gate opened.", "He went in."));
+  const split = splitDocument(long, sceneId, 1);
+  assert.ok(split);
+  const chapter = folder(findNode(split.project, chapterId)?.node);
+  assert.deepEqual(
+    chapter.children.map((child) => child.title),
+    ["Opening", "Opening (continued)", "The road"],
+  );
+  const kept = findNode(split.project, sceneId)?.node;
+  const rest = findNode(split.project, split.id)?.node;
+  assert.deepEqual(kept?.kind === "document" ? kept.content : null, paragraphs("Castus waited."));
+  assert.deepEqual(rest?.kind === "document" ? rest.content : null, paragraphs("The gate opened.", "He went in."));
+  assert.equal(rest?.kind === "document" ? rest.role : null, "scene");
+});
+
+test("a scene in the trash is not split", () => {
+  const { project, sceneId } = chapteredBook();
+  const long = setDocumentContent(project, sceneId, paragraphs("A.", "B."));
+  assert.equal(splitDocument(moveToTrash(long, sceneId), sceneId, 1), null);
 });

@@ -109,6 +109,9 @@ function encodeOutline(path: GlyphPath): Uint8Array {
       ends.push(points - 1);
     }
   }
+  if (same > 0) {
+    flags.push(same);
+  }
   const last = path.commands[path.commands.length - 1];
   if (path.commands.length > 1 && last?.command !== "closePath" && points > 0) {
     ends.push(points - 1);

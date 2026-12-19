@@ -12,6 +12,7 @@ import {
   leafCopy,
   roleForRoot,
   ROOT_KEYS,
+  setDocumentContent,
   type BinderNode,
   type DocumentNode,
   type FolderNode,
@@ -21,6 +22,7 @@ import {
   type RootKey,
   type TrashOrigin,
 } from "./project.ts";
+import { splitDocAt } from "./editorDoc.ts";
 
 export type Removal = {
   action: "move" | "delete" | "empty";
@@ -55,6 +57,27 @@ export function duplicateDocument(project: ProjectFile, id: string): InsertedNod
     includeInCompile: source.includeInCompile,
   };
   return addNode(project, id, copy, (next, copyId) => includeCopiedBinderNode(next, id, copyId));
+}
+
+export function splitDocument(project: ProjectFile, id: string, blockIndex: number): InsertedNode | null {
+  if (isStoredInTrash(project, id)) {
+    return null;
+  }
+  const located = findNode(project, id);
+  if (!located || located.node.kind !== "document" || !located.parent) {
+    return null;
+  }
+  const source = located.node;
+  const parts = splitDocAt(source.content, blockIndex);
+  if (!parts) {
+    return null;
+  }
+  const shortened = setDocumentContent(project, id, parts.before);
+  const rest: DocumentNode = {
+    ...documentNode(`${source.title} (continued)`, source.role, parts.after),
+    includeInCompile: source.includeInCompile,
+  };
+  return addNode(shortened, id, rest, (next, restId) => includeCopiedBinderNode(next, id, restId));
 }
 
 export function removal(project: ProjectFile, id: string): Removal | null {

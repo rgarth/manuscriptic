@@ -22,7 +22,7 @@ import Hint from "./Hint.tsx";
 import { formatCommands, formatCommandsIn } from "./formatCommands";
 import Icon, { type IconName } from "./icons";
 import { includesWord } from "./dictionary.ts";
-import { parseEditorDoc, type EditorDoc } from "./model/editorDoc";
+import { parseEditorDoc, splitDocAt, type EditorDoc } from "./model/editorDoc";
 import { marksInside } from "./find";
 import { dictionarySpellcheckKey, isMisspelled, projectDictionary, suggestionCase, wordFromPoint } from "./spellcheck";
 import { reportFailure } from "./failures";
@@ -39,18 +39,24 @@ type SceneEditorProps = {
   onContent: (content: EditorDoc) => void;
   onAddWord: (word: string) => void;
   onRemoveWord: (word: string) => void;
+  onSplit: (blockIndex: number) => void;
   hint?: string | null;
   manuscript?: boolean;
   find: FindEditorState;
 };
 
-type WordMenu = {
-  x: number;
-  y: number;
+type SpellWord = {
   word: string;
   from: number;
   to: number;
   suggestions: string[];
+};
+
+type WordMenu = {
+  x: number;
+  y: number;
+  spell: SpellWord | null;
+  splitIndex: number | null;
 };
 
 const extensions = [...documentExtensions, projectDictionary, smartPunctuation];
@@ -64,6 +70,7 @@ export default function SceneEditor({
   onContent,
   onAddWord,
   onRemoveWord,
+  onSplit,
   hint = null,
   manuscript = false,
   find,
@@ -82,27 +89,25 @@ export default function SceneEditor({
       handleDOMEvents: {
         contextmenu(view, event) {
           const found = wordFromPoint(view, event.clientX, event.clientY);
-          if (!found) {
+          const splitIndex = splitBlockAt(view.state.doc, view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos);
+          if (!found && splitIndex === null) {
             return false;
           }
           event.preventDefault();
-          const misspelled = isMisspelled(view, found.from, found.to);
           setWordMenu({
             x: event.clientX,
             y: event.clientY,
-            word: found.word,
-            from: found.from,
-            to: found.to,
-            suggestions: [],
+            spell: found ? { ...found, suggestions: [] } : null,
+            splitIndex,
           });
-          if (misspelled) {
+          if (found && isMisspelled(view, found.from, found.to)) {
             void spellingSuggestions(found.word)
               .then((suggestions) => {
                 setWordMenu((current) => {
-                  if (!current || current.from !== found.from || current.to !== found.to) {
+                  if (!current?.spell || current.spell.from !== found.from || current.spell.to !== found.to) {
                     return current;
                   }
-                  return { ...current, suggestions };
+                  return { ...current, spell: { ...current.spell, suggestions } };
                 });
               })
               .catch((error: unknown) => {
@@ -274,18 +279,22 @@ export default function SceneEditor({
       {wordMenu ? (
         <WordMenuPop
           menu={wordMenu}
-          known={includesWord(dictionary, wordMenu.word)}
-          onAdd={() => {
-            onAddWord(wordMenu.word);
+          known={wordMenu.spell ? includesWord(dictionary, wordMenu.spell.word) : false}
+          onAdd={(word) => {
+            onAddWord(word);
             setWordMenu(null);
           }}
-          onRemove={() => {
-            onRemoveWord(wordMenu.word);
+          onRemove={(word) => {
+            onRemoveWord(word);
             setWordMenu(null);
           }}
-          onReplace={(suggestion) => {
-            replaceWord(editor, wordMenu.from, wordMenu.to, wordMenu.word, suggestion);
+          onReplace={(spell, suggestion) => {
+            replaceWord(editor, spell.from, spell.to, spell.word, suggestion);
             setWordMenu(null);
+          }}
+          onSplit={(blockIndex) => {
+            setWordMenu(null);
+            onSplit(blockIndex);
           }}
           onClose={() => setWordMenu(null)}
         />
@@ -363,23 +372,38 @@ function replaceWord(editor: Editor | null, from: number, to: number, word: stri
   );
 }
 
+// The top-level block a right-click at `pos` falls in, when splitting the
+// scene before it would leave text on both sides.
+function splitBlockAt(doc: Editor["state"]["doc"], pos: number | undefined): number | null {
+  if (pos === undefined || pos < 0 || pos > doc.content.size) {
+    return null;
+  }
+  const index = doc.resolve(pos).index(0);
+  const parsed = parseEditorDoc(doc.toJSON());
+  return parsed && splitDocAt(parsed, index) ? index : null;
+}
+
 function WordMenuPop({
   menu,
   known,
   onAdd,
   onRemove,
   onReplace,
+  onSplit,
   onClose,
 }: {
   menu: WordMenu;
   known: boolean;
-  onAdd: () => void;
-  onRemove: () => void;
-  onReplace: (suggestion: string) => void;
+  onAdd: (word: string) => void;
+  onRemove: (word: string) => void;
+  onReplace: (spell: SpellWord, suggestion: string) => void;
+  onSplit: (blockIndex: number) => void;
   onClose: () => void;
 }) {
-  const suggestions = [...new Set(menu.suggestions.map((suggestion) => suggestionCase(suggestion, menu.word)))];
-  const label = known ? `Remove “${menu.word}” from this project` : `Add “${menu.word}” to this project`;
+  const spell = menu.spell;
+  const suggestions = spell ? [...new Set(spell.suggestions.map((suggestion) => suggestionCase(suggestion, spell.word)))] : [];
+  const label = spell ? (known ? `Remove “${spell.word}” from this project` : `Add “${spell.word}” to this project`) : "";
+  const splitIndex = menu.splitIndex;
   const panel = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const node = panel.current;
@@ -398,19 +422,33 @@ function WordMenuPop({
     <>
       <button type="button" className="menu-dismiss" aria-label="Close menu" onClick={onClose} />
       <div ref={panel} className="context-menu" style={{ left: menu.x, top: menu.y }} role="menu">
-        {suggestions.map((suggestion) => (
-          <button type="button" role="menuitem" key={suggestion} onClick={() => onReplace(suggestion)}>
-            {suggestion}
+        {spell
+          ? suggestions.map((suggestion) => (
+              <button type="button" role="menuitem" key={suggestion} onClick={() => onReplace(spell, suggestion)}>
+                {suggestion}
+              </button>
+            ))
+          : null}
+        {spell ? (
+          <button
+            type="button"
+            role="menuitem"
+            className={suggestions.length > 0 ? "menu-split" : undefined}
+            onClick={() => (known ? onRemove(spell.word) : onAdd(spell.word))}
+          >
+            {label}
           </button>
-        ))}
-        <button
-          type="button"
-          role="menuitem"
-          className={suggestions.length > 0 ? "menu-split" : undefined}
-          onClick={known ? onRemove : onAdd}
-        >
-          {label}
-        </button>
+        ) : null}
+        {splitIndex !== null ? (
+          <button
+            type="button"
+            role="menuitem"
+            className={spell ? "menu-split" : undefined}
+            onClick={() => onSplit(splitIndex)}
+          >
+            Split scene here
+          </button>
+        ) : null}
       </div>
     </>
   );

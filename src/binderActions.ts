@@ -6,6 +6,7 @@ import {
   emptyTrash,
   moveToTrash,
   placeNode,
+  splitDocument,
   type DropPlace,
   type Removal,
 } from "./model/binder";
@@ -35,6 +36,14 @@ export function insertSection(project: ProjectFile, targetId: string | null): Pr
 
 export function duplicateOpened(project: ProjectFile, id: string): ProjectFile {
   const inserted = duplicateDocument(project, id);
+  if (!inserted) {
+    return project;
+  }
+  return selectInserted(inserted.project, inserted.id);
+}
+
+export function splitOpened(project: ProjectFile, id: string, blockIndex: number): ProjectFile {
+  const inserted = splitDocument(project, id, blockIndex);
   if (!inserted) {
     return project;
   }
