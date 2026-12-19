@@ -4,6 +4,7 @@ import Subscript from "@tiptap/extension-subscript";
 import Superscript from "@tiptap/extension-superscript";
 import StarterKit from "@tiptap/starter-kit";
 import { displayFontFamily } from "./bookFonts.ts";
+import { outsidePaste } from "./pasteStyle.ts";
 import { alignmentOrNull, fontSizePoints, type Alignment } from "./pageLayout.ts";
 
 const characterFont = FontFamily.extend({
@@ -102,6 +103,7 @@ export const documentExtensions = [
   TextStyle,
   characterFont,
   characterSize,
+  outsidePaste,
   Superscript,
   Subscript,
 ];
