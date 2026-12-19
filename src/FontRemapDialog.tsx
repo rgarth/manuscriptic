@@ -1,7 +1,11 @@
 import { useState } from "react";
 import { FontChoice } from "./FontChoice.tsx";
 import { defaultFont } from "./pageLayout.ts";
-import type { FontRemapAsk, FontReplacements } from "./bookFonts.ts";
+import { bundledFontFallback, type FontRemapAsk, type FontReplacements } from "./bookFonts.ts";
+
+function withBundled(available: readonly string[]): string[] {
+  return [...new Set([...bundledFontFallback(), ...available])].sort((left, right) => left.localeCompare(right));
+}
 
 export default function FontRemapDialog({
   ask,
@@ -14,7 +18,7 @@ export default function FontRemapDialog({
 }) {
   const [picks, setPicks] = useState<FontReplacements>(() => {
     const initial: FontReplacements = {};
-    const fallback = ask.available.includes(defaultFont) ? defaultFont : (ask.available[0] ?? defaultFont);
+    const fallback = defaultFont;
     for (const name of ask.missing) {
       initial[name] = fallback;
     }
@@ -43,7 +47,7 @@ export default function FontRemapDialog({
                   <FontChoice
                     ariaLabel={`Replacement for ${name}`}
                     value={picks[name] ?? defaultFont}
-                    fonts={ask.available}
+                    fonts={withBundled(ask.available)}
                     onChange={(standIn) => setPicks((current) => ({ ...current, [name]: standIn }))}
                   />
                 </label>

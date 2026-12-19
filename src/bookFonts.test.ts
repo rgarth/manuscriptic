@@ -114,3 +114,9 @@ test("rewriteBookFonts updates layout, compile body, furniture, headings, and sc
   assert.equal(text.marks?.[0]?.type === "textStyle" ? text.marks[0].attrs.fontFamily : null, "Liberation Serif");
   assert.deepEqual(missingBookFonts(rewritten, ["Liberation Serif"]), []);
 });
+
+test("a new book never asks to remap the faces that ship with the app", () => {
+  const project = createNovelProject();
+  assert.deepEqual(missingBookFonts(project, []), []);
+  assert.deepEqual(missingBookFonts(project, ["Arial", "Helvetica"]), []);
+});

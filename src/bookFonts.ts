@@ -57,8 +57,10 @@ export function collectBookFonts(project: ProjectFile): string[] {
   return [...names].sort((a, b) => a.localeCompare(b));
 }
 
+// The bundled faces ship with the app and are always there, whatever list of
+// installed fonts the caller has, so a book that uses them never asks to remap.
 export function missingBookFonts(project: ProjectFile, available: readonly string[]): string[] {
-  const have = new Set(available);
+  const have = new Set([...bundledFontFamilies, ...available]);
   return collectBookFonts(project).filter((name) => !have.has(name));
 }
 
