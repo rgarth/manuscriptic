@@ -5,15 +5,16 @@ import { editCommandItems } from "./editMenu";
 import { recentMenuBooks, titleFromBookPath } from "./filePrefs";
 import { createFormatMenu } from "./formatMenu";
 import { sendMenuCommand } from "./menuCommand";
+import { subscribeEditorPrefs } from "./editorPrefs";
 import { createViewMenu } from "./viewMenu";
-import { onChange } from "./menuSync";
 import { loadRecentBooks } from "./windows";
 
 let installed: Menu | null = null;
-// The listeners that keep the installed menu's items current. The menu is
-// rebuilt on every window focus, so each rebuild must drop the previous
-// rebuild's listeners or every keystroke would update every menu ever built.
-let following: Array<() => void> = [];
+// Keep the installed menu's items current. The menu is rebuilt on every window
+// focus; each rebuild swaps in its own updaters, and the listeners that call
+// them are registered once for the life of the window.
+let syncs: Array<() => void> = [];
+let listening = false;
 let field: HTMLInputElement | HTMLTextAreaElement | null = null;
 let watching = false;
 
@@ -26,21 +27,11 @@ export async function installAppMenu(openPath: string | null): Promise<void> {
 }
 
 async function installMacMenu(openPath: string | null): Promise<void> {
-  const listening: Array<() => void> = [];
-  try {
-    await buildMacMenu(openPath, listening);
-  } catch (error) {
-    stopAll(listening);
-    throw error;
-  }
-}
-
-async function buildMacMenu(openPath: string | null, listening: Array<() => void>): Promise<void> {
   const menu = await Menu.default();
   const file = await fileCommandItems("Cmd+Option+,", openPath);
   const edit = await editCommandItems();
   const format = await createFormatMenu();
-  listening.push(followFocus(file.sync), followFocus(edit.sync), followFocus(format.sync));
+  const view = await createViewMenu();
   const bar = await menu.items();
   let fileMenu: Submenu | null = null;
   for (const item of bar) {
@@ -63,12 +54,9 @@ async function buildMacMenu(openPath: string | null, listening: Array<() => void
       break;
     }
   }
-  const view = await createViewMenu();
-  listening.push(view.stop);
   await insertAfter(menu, "Edit", view.menu);
   await insertAfter(menu, "View", format.menu);
   if (!document.hasFocus()) {
-    stopAll(listening);
     await menu.close();
     return;
   }
@@ -79,26 +67,15 @@ async function buildMacMenu(openPath: string | null, listening: Array<() => void
   }
   await installed?.close();
   installed = menu;
-  replaceFollowing(listening);
+  follow([file.sync, edit.sync, format.sync, view.sync]);
 }
 
 async function installWindowsMenu(openPath: string | null): Promise<void> {
-  const listening: Array<() => void> = [];
-  try {
-    await buildWindowsMenu(openPath, listening);
-  } catch (error) {
-    stopAll(listening);
-    throw error;
-  }
-}
-
-async function buildWindowsMenu(openPath: string | null, listening: Array<() => void>): Promise<void> {
   rememberTextField();
   const file = await fileCommandItems("Ctrl+Alt+,", openPath);
   const edit = await editCommandItems();
   const format = await createFormatMenu({ strike: "CmdOrCtrl+Shift+X", subscript: "CmdOrCtrl+Shift+," });
   const view = await createViewMenu();
-  listening.push(keepUpdated(file.sync), keepUpdated(edit.sync), keepUpdated(format.sync), view.stop);
   const menu = await Menu.new({
     items: [
       await Submenu.new({
@@ -136,20 +113,28 @@ async function buildWindowsMenu(openPath: string | null, listening: Array<() => 
     await installed.close();
   }
   installed = menu;
-  replaceFollowing(listening);
+  follow([file.sync, edit.sync, format.sync, view.sync]);
 }
 
-function replaceFollowing(listening: Array<() => void>) {
-  const stale = following;
-  following = listening;
-  stopAll(stale);
-}
-
-function stopAll(listening: Array<() => void>) {
-  for (const stop of listening) {
-    stop();
+function follow(next: Array<() => void>) {
+  syncs = next;
+  if (!listening) {
+    listening = true;
+    onCommands(syncInstalled);
+    subscribeEditorPrefs(syncInstalled);
   }
-  listening.length = 0;
+  syncInstalled();
+}
+
+// On a Mac every window shares one menu bar, so only the window in front may
+// set what it shows.
+function syncInstalled() {
+  if (!navigator.userAgent.includes("Windows") && !document.hasFocus()) {
+    return;
+  }
+  for (const sync of syncs) {
+    sync();
+  }
 }
 
 async function fileCommandItems(
@@ -223,18 +208,13 @@ async function fileCommandItems(
     },
   });
 
-  const sync = onChange(
-    () => {
-      const current = commands();
-      return [current.saveNovelAs !== null, current.takeSnapshot !== null, current.compile !== null, current.bookSettings !== null];
-    },
-    ([save, snapshot, compile, settings]) => {
-      void saveNovelAs.setEnabled(save === true);
-      void takeSnapshot.setEnabled(snapshot === true);
-      void compileBook.setEnabled(compile === true);
-      void bookSettings.setEnabled(settings === true);
-    },
-  );
+  function sync() {
+    const current = commands();
+    void saveNovelAs.setEnabled(current.saveNovelAs !== null);
+    void takeSnapshot.setEnabled(current.takeSnapshot !== null);
+    void compileBook.setEnabled(current.compile !== null);
+    void bookSettings.setEnabled(current.bookSettings !== null);
+  }
 
   return {
     items: [newProject, openNovel, openRecent, importScrivener, saveNovelAs, takeSnapshot, compileBook, bookSettings, settings],
@@ -259,24 +239,6 @@ async function openRecentMenu(openPath: string | null): Promise<Submenu> {
           ),
         );
   return Submenu.new({ id: "open-recent", text: "Open Recent", items });
-}
-
-function followFocus(sync: () => void): () => void {
-  function run() {
-    if (!document.hasFocus()) {
-      return;
-    }
-    sync();
-  }
-  const stop = onCommands(run);
-  run();
-  return stop;
-}
-
-function keepUpdated(sync: () => void): () => void {
-  const stop = onCommands(sync);
-  sync();
-  return stop;
 }
 
 function historyItem(kind: "undo" | "redo") {

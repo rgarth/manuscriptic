@@ -3,11 +3,10 @@ import {
   getEditorPrefs,
   nextZoom,
   setZoom,
-  subscribeEditorPrefs,
   zoomStops,
 } from "./editorPrefs";
 
-export async function createViewMenu(): Promise<{ menu: Submenu; stop: () => void }> {
+export async function createViewMenu(): Promise<{ menu: Submenu; sync: () => void }> {
   const zoomIn = await MenuItem.new({
     id: "view-zoom-in",
     text: "Zoom In",
@@ -56,7 +55,7 @@ export async function createViewMenu(): Promise<{ menu: Submenu; stop: () => voi
     text: "View",
     items: [zoomIn, zoomOut, actual, { item: "Separator" }, ...stops],
   });
-  return { menu, stop: subscribeEditorPrefs(sync) };
+  return { menu, sync };
 }
 
 function zoomLabel(stop: number): string {

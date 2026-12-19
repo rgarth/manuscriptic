@@ -1,11 +1,7 @@
 import { useState } from "react";
 import { FontChoice } from "./FontChoice.tsx";
 import { defaultFont } from "./pageLayout.ts";
-import { bundledFontFallback, type FontRemapAsk, type FontReplacements } from "./bookFonts.ts";
-
-function withBundled(available: readonly string[]): string[] {
-  return [...new Set([...bundledFontFallback(), ...available])].sort((left, right) => left.localeCompare(right));
-}
+import type { FontRemapAsk, FontReplacements } from "./bookFonts.ts";
 
 export default function FontRemapDialog({
   ask,
@@ -16,14 +12,9 @@ export default function FontRemapDialog({
   onRemap: (picks: FontReplacements) => void;
   onCancel: () => void;
 }) {
-  const [picks, setPicks] = useState<FontReplacements>(() => {
-    const initial: FontReplacements = {};
-    const fallback = defaultFont;
-    for (const name of ask.missing) {
-      initial[name] = fallback;
-    }
-    return initial;
-  });
+  const [picks, setPicks] = useState<FontReplacements>(() =>
+    Object.fromEntries(ask.missing.map((name) => [name, defaultFont])),
+  );
 
   return (
     <div className="dialog-backdrop">
@@ -46,8 +37,8 @@ export default function FontRemapDialog({
                   {name}
                   <FontChoice
                     ariaLabel={`Replacement for ${name}`}
-                    value={picks[name] ?? defaultFont}
-                    fonts={withBundled(ask.available)}
+                    value={picks[name]}
+                    fonts={ask.available}
                     onChange={(standIn) => setPicks((current) => ({ ...current, [name]: standIn }))}
                   />
                 </label>

@@ -1,4 +1,4 @@
-import { type FontkitFont } from "fontkit";
+import { type FontkitFont, type FontkitGlyph, type FontkitPath } from "fontkit";
 
 type Subset = ReturnType<FontkitFont["createSubset"]>;
 
@@ -9,18 +9,12 @@ const repeatFlag = 8;
 const sameX = 16;
 const sameY = 32;
 
-type GlyphPath = {
-  commands: { command: string; args: number[] }[];
-  bbox: { minX: number; minY: number; maxX: number; maxY: number };
-};
-
-type GlyfGlyph = {
-  advanceWidth: number;
-  path: GlyphPath;
+// Fontkit's private parts of a TrueType glyph and subset, which this file patches.
+type GlyfGlyph = FontkitGlyph & {
   _getMetrics(): { leftBearing: number };
 };
 
-type GlyfFont = FontkitFont & {
+type GlyfFont = Omit<FontkitFont, "getGlyph"> & {
   getGlyph(id: number): GlyfGlyph;
 };
 
@@ -57,7 +51,7 @@ function addGlyph(subset: GlyfSubset, gid: number): number {
   return subset.glyf.length - 1;
 }
 
-function encodeOutline(path: GlyphPath): Uint8Array {
+function encodeOutline(path: FontkitPath): Uint8Array {
   const ends: number[] = [];
   const xs: number[] = [];
   const ys: number[] = [];
@@ -123,7 +117,7 @@ function encodeOutline(path: GlyphPath): Uint8Array {
 }
 
 function omitImpliedPoint(
-  commands: GlyphPath["commands"],
+  commands: FontkitPath["commands"],
   index: number,
   x: number,
   y: number,
@@ -150,7 +144,7 @@ function encodeDelta(value: number, last: number, points: number[], flag: number
   return flag;
 }
 
-function packOutline(ends: number[], flags: number[], xs: number[], ys: number[], bbox: GlyphPath["bbox"]): Uint8Array {
+function packOutline(ends: number[], flags: number[], xs: number[], ys: number[], bbox: FontkitPath["bbox"]): Uint8Array {
   const bytes: number[] = [];
   writeInt16(bytes, ends.length);
   writeInt16(bytes, bbox.minX);

@@ -274,22 +274,29 @@ export default function App() {
   }
   runMenu.current = runMenuCommand;
 
+  // Every keystroke makes a new book. The commands only depend on whether a
+  // book is open and on what the selection's trash and new-leaf items say, so
+  // they are republished (and the menus updated) only when those change.
+  const bookOpen = project !== null;
+  const trashing = project && selectedId ? removal(project, selectedId) : null;
+  const trashKey = trashing ? `${trashing.action}:${trashing.label}` : "";
+  const leafLabel = project ? leafAction(project, selectedId).menuLabel : "New Scene";
   useEffect(() => {
     return registerCommands({
       openSettings: () => runMenu.current({ name: "settings" }),
       newProject: () => runMenu.current({ name: "new" }),
-      takeSnapshot: project ? () => runMenu.current({ name: "snapshot" }) : null,
-      compile: project ? () => runMenu.current({ name: "compile" }) : null,
-      bookSettings: project ? () => runMenu.current({ name: "book-settings" }) : null,
+      takeSnapshot: bookOpen ? () => runMenu.current({ name: "snapshot" }) : null,
+      compile: bookOpen ? () => runMenu.current({ name: "compile" }) : null,
+      bookSettings: bookOpen ? () => runMenu.current({ name: "book-settings" }) : null,
       openNovel: () => runMenu.current({ name: "open" }),
-      saveNovelAs: project ? () => runMenu.current({ name: "save-as" }) : null,
-      newScene: project ? () => runMenu.current({ name: "new-scene" }) : null,
-      newSection: project ? () => runMenu.current({ name: "new-section" }) : null,
-      trash: project ? () => runMenu.current({ name: "trash" }) : null,
-      removal: project && selectedId ? removal(project, selectedId) : null,
-      leafLabel: project ? leafAction(project, selectedId).menuLabel : "New Scene",
+      saveNovelAs: bookOpen ? () => runMenu.current({ name: "save-as" }) : null,
+      newScene: bookOpen ? () => runMenu.current({ name: "new-scene" }) : null,
+      newSection: bookOpen ? () => runMenu.current({ name: "new-section" }) : null,
+      trash: bookOpen ? () => runMenu.current({ name: "trash" }) : null,
+      removal: trashing,
+      leafLabel,
     });
-  }, [project, selectedId]);
+  }, [bookOpen, trashKey, leafLabel]);
 
   const menuBook = useRef<string | null>(null);
   menuBook.current = file.filePath;
@@ -336,10 +343,8 @@ export default function App() {
     };
   }, []);
 
-  // Keyed on whether a book is open, not on the book itself: every keystroke
-  // makes a new book, and restarting the timer on each one meant a writer who
-  // kept typing never got an automatic snapshot.
-  const bookOpen = project !== null;
+  // Keyed on whether a book is open, not on the book itself, so typing does
+  // not keep restarting the timer.
   useEffect(() => {
     if (!snapshotMinutes || !bookOpen) {
       return;

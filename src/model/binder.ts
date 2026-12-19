@@ -43,15 +43,20 @@ export function addSection(project: ProjectFile, selectedId: string | null): Ins
   return addNode(project, selectedId, folderNode("New section"));
 }
 
-export function duplicateDocument(project: ProjectFile, id: string): InsertedNode | null {
+// A document that can be copied or split: in the binder, not the trash.
+function binderDocument(project: ProjectFile, id: string): DocumentNode | null {
   if (isStoredInTrash(project, id)) {
     return null;
   }
   const located = findNode(project, id);
-  if (!located || located.node.kind !== "document" || !located.parent) {
+  return located?.node.kind === "document" && located.parent ? located.node : null;
+}
+
+export function duplicateDocument(project: ProjectFile, id: string): InsertedNode | null {
+  const source = binderDocument(project, id);
+  if (!source) {
     return null;
   }
-  const source = located.node;
   const copy: DocumentNode = {
     ...documentNode(`Copy of ${source.title}`, source.role, structuredClone(source.content)),
     includeInCompile: source.includeInCompile,
@@ -60,16 +65,9 @@ export function duplicateDocument(project: ProjectFile, id: string): InsertedNod
 }
 
 export function splitDocument(project: ProjectFile, id: string, blockIndex: number): InsertedNode | null {
-  if (isStoredInTrash(project, id)) {
-    return null;
-  }
-  const located = findNode(project, id);
-  if (!located || located.node.kind !== "document" || !located.parent) {
-    return null;
-  }
-  const source = located.node;
-  const parts = splitDocAt(source.content, blockIndex);
-  if (!parts) {
+  const source = binderDocument(project, id);
+  const parts = source ? splitDocAt(source.content, blockIndex) : null;
+  if (!source || !parts) {
     return null;
   }
   const shortened = setDocumentContent(project, id, parts.before);

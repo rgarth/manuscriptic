@@ -26,7 +26,7 @@ export async function availableFonts(options: { refresh?: boolean } = {}): Promi
   if (!catalogPromise) {
     catalogPromise = listFonts()
       .then((system) => {
-        catalog = [...new Set([...bundledFontFamilies, ...system])].sort((a, b) => a.localeCompare(b));
+        catalog = withBundledFonts(system);
         return catalog;
       })
       .catch((error: unknown) => {
@@ -39,6 +39,11 @@ export async function availableFonts(options: { refresh?: boolean } = {}): Promi
 
 export function bundledFontFallback(): string[] {
   return [...bundledFontFamilies];
+}
+
+/** The bundled faces ship with the app, so they are always available. */
+function withBundledFonts(installed: readonly string[]): string[] {
+  return [...new Set([...bundledFontFamilies, ...installed])].sort((a, b) => a.localeCompare(b));
 }
 
 /** CSS stack for a face named in the book. */
@@ -57,10 +62,8 @@ export function collectBookFonts(project: ProjectFile): string[] {
   return [...names].sort((a, b) => a.localeCompare(b));
 }
 
-// The bundled faces ship with the app and are always there, whatever list of
-// installed fonts the caller has, so a book that uses them never asks to remap.
 export function missingBookFonts(project: ProjectFile, available: readonly string[]): string[] {
-  const have = new Set([...bundledFontFamilies, ...available]);
+  const have = new Set(withBundledFonts(available));
   return collectBookFonts(project).filter((name) => !have.has(name));
 }
 
