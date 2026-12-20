@@ -1,11 +1,10 @@
 import type { Editor } from "@tiptap/react";
-import { formatCommands } from "./formatCommands";
 import { smartenSelectionIn } from "./smartQuotes.ts";
 import { clipboardContents, type ClipboardContents } from "./storage";
 import { reportFailure } from "./failures";
 
 /** The editing commands the scene's right-click menu offers, whatever was clicked. */
-export type EditCommand = "cut" | "copy" | "paste" | "paste-plain" | "bold" | "italic" | "smarten";
+export type EditCommand = "cut" | "copy" | "paste" | "paste-plain" | "smarten";
 
 export function runEditCommand(editor: Editor, command: EditCommand) {
   switch (command) {
@@ -18,10 +17,6 @@ export function runEditCommand(editor: Editor, command: EditCommand) {
     case "paste":
     case "paste-plain":
       void paste(editor, command === "paste-plain");
-      return;
-    case "bold":
-    case "italic":
-      formatCommands[command].apply(editor.chain().focus());
       return;
     case "smarten": {
       const tr = smartenSelectionIn(editor.state);

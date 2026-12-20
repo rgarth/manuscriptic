@@ -1,4 +1,9 @@
-import { useLayoutEffect, useRef } from "react";
+import { createElement, useLayoutEffect, useRef } from "react";
+
+/** A style a menu item can draw its label in, as Bold is drawn bold. */
+export type LabelLook = "bold" | "italic" | "underline";
+
+const lookTag = { bold: "b", italic: "i", underline: "u" } as const satisfies Record<LabelLook, string>;
 
 export type ContextMenuItem = {
   key: string;
@@ -7,6 +12,7 @@ export type ContextMenuItem = {
   /** Draw a rule above this item, to set it apart from the ones before. */
   separated?: boolean;
   disabled?: boolean;
+  look?: LabelLook;
 };
 
 export default function ContextMenu({
@@ -50,7 +56,7 @@ export default function ContextMenu({
               item.onSelect();
             }}
           >
-            {item.label}
+            {item.look ? createElement(lookTag[item.look], null, item.label) : item.label}
           </button>
         ))}
       </div>

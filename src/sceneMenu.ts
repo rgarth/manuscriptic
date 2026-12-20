@@ -1,4 +1,5 @@
-import type { ContextMenuItem } from "./ContextMenu.tsx";
+import type { ContextMenuItem, LabelLook } from "./ContextMenu.tsx";
+import { formatCommands, type SceneCommand } from "./formatCommands.ts";
 import type { EditCommand } from "./editCommands.ts";
 import { suggestionCase } from "./spellcheck.ts";
 
@@ -26,7 +27,11 @@ export type SceneMenuActions = {
   split: (blockIndex: number) => void;
   hasSelection: boolean;
   edit: (command: EditCommand) => void;
+  format: (command: SceneCommand) => void;
 };
+
+// The type styles the menu offers, each drawn in its own style.
+const looks: LabelLook[] = ["bold", "italic", "underline"];
 
 // Spelling first, as on the Mac, then the clipboard, type, punctuation and the
 // scene itself, each group ruled off from the one before.
@@ -46,7 +51,12 @@ export function sceneMenuItems(target: MenuTarget, act: SceneMenuActions): Conte
       edit("paste", "Paste"),
       edit("paste-plain", "Paste and Match Style"),
     ],
-    [edit("bold", "Bold"), edit("italic", "Italic")],
+    looks.map((look) => ({
+      key: look,
+      label: formatCommands[look].label,
+      look,
+      onSelect: () => act.format(look),
+    })),
     [edit("smarten", "Smarten Punctuation")],
     target.splitIndex === null ? [] : [splitItem(target.splitIndex, act)],
   ]);

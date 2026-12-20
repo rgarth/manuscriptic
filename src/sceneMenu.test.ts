@@ -13,6 +13,7 @@ function actions(overrides: Partial<SceneMenuActions> = {}): SceneMenuActions {
     split: none,
     hasSelection: false,
     edit: none,
+    format: none,
     ...overrides,
   };
 }
@@ -23,7 +24,7 @@ test("a right-click on plain text offers the clipboard, type and punctuation", (
   const items = sceneMenuItems(plain, actions());
   assert.deepEqual(
     items.map((item) => item.label),
-    ["Cut", "Copy", "Paste", "Paste and Match Style", "Bold", "Italic", "Smarten Punctuation"],
+    ["Cut", "Copy", "Paste", "Paste and Match Style", "Bold", "Italic", "Underline", "Smarten Punctuation"],
   );
   assert.deepEqual(
     items.filter((item) => item.separated).map((item) => item.label),
@@ -61,6 +62,7 @@ test("spelling comes first and splitting last, each ruled off", () => {
       "Paste and Match Style",
       "Bold",
       "Italic",
+      "Underline",
       "Smarten Punctuation",
       "Split scene here",
     ],
@@ -75,12 +77,16 @@ test("each item runs its own action", () => {
   const ran: string[] = [];
   const items = sceneMenuItems(
     { ...plain, splitIndex: 3 },
-    actions({ edit: (command) => ran.push(command), split: (index) => ran.push(`split ${index}`) }),
+    actions({
+      edit: (command) => ran.push(command),
+      format: (command) => ran.push(`format ${command}`),
+      split: (index) => ran.push(`split ${index}`),
+    }),
   );
   for (const item of items) {
     item.onSelect();
   }
-  assert.deepEqual(ran, ["cut", "copy", "paste", "paste-plain", "bold", "italic", "smarten", "split 3"]);
+  assert.deepEqual(ran, ["cut", "copy", "paste", "paste-plain", "format bold", "format italic", "format underline", "smarten", "split 3"]);
 });
 
 test("a known word offers to leave the project dictionary, with no rule when there are no suggestions", () => {
@@ -93,4 +99,16 @@ test("a known word offers to leave the project dictionary, with no rule when the
   assert.equal(items[0].separated, undefined);
   items[0].onSelect();
   assert.deepEqual(removed, ["Castus"]);
+});
+
+test("bold, italic and underline are each drawn in their own style", () => {
+  const items = sceneMenuItems(plain, actions());
+  assert.deepEqual(
+    items.filter((item) => item.look).map((item) => [item.label, item.look]),
+    [
+      ["Bold", "bold"],
+      ["Italic", "italic"],
+      ["Underline", "underline"],
+    ],
+  );
 });

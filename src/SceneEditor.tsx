@@ -268,6 +268,7 @@ export default function SceneEditor({
             split: onSplit,
             hasSelection: !editor.state.selection.empty,
             edit: (command) => runEditCommand(editor, command),
+            format: (command) => formatCommands[command].apply(editor.chain().focus()),
           })}
           onClose={() => setMenu(null)}
         />
