@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Schema, Slice } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
-import { curlQuote, smartenIn, smartenSlice, smartenText, smartPunctuationPlugin, strayOpenings } from "./smartQuotes.ts";
+import { curlQuote, smartenIn, smartenSelectionIn, smartenSlice, smartenText, smartPunctuationPlugin, strayOpenings } from "./smartQuotes.ts";
 
 const schema = new Schema({
   nodes: {
@@ -104,4 +104,14 @@ test("leaving a paragraph turns its stray openings into apostrophes", () => {
   state = state.applyTransaction(state.tr.setSelection(TextSelection.create(state.doc, doc.child(0).nodeSize + 2))).state;
   assert.equal(state.doc.child(0).textContent, "Back in the ’90s.");
   assert.equal(state.doc.child(1).textContent, "‘Still talking.");
+});
+
+test("smartens the selection, or the whole scene when nothing is selected", () => {
+  const doc = paragraphs('"one"', '"two"');
+  const whole = smartenSelectionIn(EditorState.create({ doc }));
+  assert.equal(whole?.doc.textBetween(0, whole.doc.content.size, "|"), "“one”|“two”");
+  const second = doc.child(0).nodeSize;
+  const picked = EditorState.create({ doc, selection: TextSelection.create(doc, second + 1, second + 6) });
+  const part = smartenSelectionIn(picked);
+  assert.equal(part?.doc.textBetween(0, part.doc.content.size, "|"), '"one"|“two”');
 });

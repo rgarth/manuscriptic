@@ -88,6 +88,12 @@ function settleParagraphs(tr: Transaction, from: number, to: number): void {
   });
 }
 
+/** Smarten the selection, or the whole scene when nothing is selected; null when there is nothing to do. */
+export function smartenSelectionIn(state: EditorState): Transaction | null {
+  const { empty, from, to } = state.selection;
+  return empty ? smartenIn(state, 0, state.doc.content.size) : smartenIn(state, from, to);
+}
+
 /** Smarten quotes and dashes between from and to as one change; null when there is nothing to do. */
 export function smartenIn(state: EditorState, from: number, to: number): Transaction | null {
   const tr = state.tr;

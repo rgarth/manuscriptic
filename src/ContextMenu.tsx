@@ -6,6 +6,7 @@ export type ContextMenuItem = {
   onSelect: () => void;
   /** Draw a rule above this item, to set it apart from the ones before. */
   separated?: boolean;
+  disabled?: boolean;
 };
 
 export default function ContextMenu({
@@ -43,6 +44,7 @@ export default function ContextMenu({
             role="menuitem"
             key={item.key}
             className={item.separated ? "menu-split" : undefined}
+            disabled={item.disabled}
             onClick={() => {
               onClose();
               item.onSelect();

@@ -25,11 +25,13 @@ import { includesWord } from "./dictionary.ts";
 import { parseEditorDoc, splitDocAt, type EditorDoc } from "./model/editorDoc";
 import { marksInside } from "./find";
 import { dictionarySpellcheckKey, isMisspelled, projectDictionary, suggestionCase, wordFromPoint } from "./spellcheck";
+import { sceneMenuItems, type MenuTarget } from "./sceneMenu.ts";
+import { runEditCommand } from "./editCommands.ts";
 import { reportFailure } from "./failures";
 import { spellingSuggestions } from "./storage";
 import { FontChoice, useAvailableFonts } from "./FontChoice.tsx";
-import ContextMenu, { type ContextMenuItem } from "./ContextMenu.tsx";
-import { smartenIn, smartPunctuation } from "./smartQuotes.ts";
+import ContextMenu from "./ContextMenu.tsx";
+import { smartPunctuation } from "./smartQuotes.ts";
 
 type SceneEditorProps = {
   title: string;
@@ -44,22 +46,6 @@ type SceneEditorProps = {
   hint?: string | null;
   manuscript?: boolean;
   find: FindEditorState;
-};
-
-type SpellWord = {
-  word: string;
-  from: number;
-  to: number;
-  suggestions: string[];
-};
-
-// What a right-click found: the word under the pointer, if any, and the block
-// the scene would split before, if it can split there.
-type MenuTarget = {
-  x: number;
-  y: number;
-  spell: SpellWord | null;
-  splitIndex: number | null;
 };
 
 const extensions = [...documentExtensions, projectDictionary, smartPunctuation];
@@ -94,9 +80,6 @@ export default function SceneEditor({
           const found = wordFromPoint(view, event.clientX, event.clientY);
           const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
           const splitIndex = at ? splitIndexAt(published.current, view.state.doc.resolve(at.pos).index(0)) : null;
-          if (!found && splitIndex === null) {
-            return false;
-          }
           event.preventDefault();
           setMenu({
             x: event.clientX,
@@ -225,14 +208,7 @@ export default function SceneEditor({
       redo: () => {
         editor.chain().focus().redo().run();
       },
-      smartenPunctuation: () => {
-        const { empty, from, to } = editor.state.selection;
-        const tr = smartenIn(editor.state, empty ? 0 : from, empty ? editor.state.doc.content.size : to);
-        if (tr) {
-          editor.view.dispatch(tr);
-        }
-        editor.commands.focus();
-      },
+      smartenPunctuation: () => runEditCommand(editor, "smarten"),
       align: paragraphAlign,
       applyAlign: (align) => {
         applyParagraphAlign(editor, align, layout.align);
@@ -280,16 +256,18 @@ export default function SceneEditor({
       <div className="editor-scroll">
         <EditorContent className="editor-surface" editor={editor} />
       </div>
-      {menu ? (
+      {menu && editor ? (
         <ContextMenu
           x={menu.x}
           y={menu.y}
-          items={menuItems(menu, {
+          items={sceneMenuItems(menu, {
             known: (word) => includesWord(dictionary, word),
             replace: (spell, suggestion) => replaceWord(editor, spell.from, spell.to, spell.word, suggestion),
             addWord: onAddWord,
             removeWord: onRemoveWord,
             split: onSplit,
+            hasSelection: !editor.state.selection.empty,
+            edit: (command) => runEditCommand(editor, command),
           })}
           onClose={() => setMenu(null)}
         />
@@ -371,37 +349,6 @@ function replaceWord(editor: Editor | null, from: number, to: number, word: stri
 // scene before it would leave text on both sides.
 function splitIndexAt(content: EditorDoc | null, index: number): number | null {
   return content && splitDocAt(content, index) ? index : null;
-}
-
-function menuItems(
-  target: MenuTarget,
-  act: {
-    known: (word: string) => boolean;
-    replace: (spell: SpellWord, suggestion: string) => void;
-    addWord: (word: string) => void;
-    removeWord: (word: string) => void;
-    split: (blockIndex: number) => void;
-  },
-): ContextMenuItem[] {
-  const items: ContextMenuItem[] = [];
-  const { spell, splitIndex } = target;
-  if (spell) {
-    const suggestions = [...new Set(spell.suggestions.map((suggestion) => suggestionCase(suggestion, spell.word)))];
-    for (const suggestion of suggestions) {
-      items.push({ key: `suggest:${suggestion}`, label: suggestion, onSelect: () => act.replace(spell, suggestion) });
-    }
-    const known = act.known(spell.word);
-    items.push({
-      key: "dictionary",
-      label: known ? `Remove “${spell.word}” from this project` : `Add “${spell.word}” to this project`,
-      onSelect: () => (known ? act.removeWord(spell.word) : act.addWord(spell.word)),
-      separated: items.length > 0,
-    });
-  }
-  if (splitIndex !== null) {
-    items.push({ key: "split", label: "Split scene here", onSelect: () => act.split(splitIndex), separated: items.length > 0 });
-  }
-  return items;
 }
 
 function CharacterFace({ editor, layout }: { editor: Editor | null; layout: PageLayout }) {

@@ -91,3 +91,10 @@ export function misspellings(text: string): Promise<{ from: number; to: number }
 export function spellingSuggestions(word: string): Promise<string[]> {
   return invoke("spelling_suggestions", { word });
 }
+
+export type ClipboardContents = { html: string | null; text: string | null };
+
+/** The clipboard as the app reads it, or null where the web view must read it instead. */
+export function clipboardContents(): Promise<ClipboardContents | null> {
+  return invoke<ClipboardContents | null>("clipboard_contents");
+}

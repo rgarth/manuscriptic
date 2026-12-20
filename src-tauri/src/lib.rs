@@ -1,5 +1,6 @@
 mod book_file;
 mod book_lock;
+mod clipboard;
 mod documents;
 mod fonts;
 mod open_file;
@@ -21,6 +22,7 @@ use book_lock::{
 use book_lock::{holds_book, reserve_book};
 use documents::documents_directory;
 use fonts::{list_fonts, read_font};
+use clipboard::clipboard_contents;
 use spellcheck::{misspellings, spelling_suggestions};
 use tauri::Manager;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
@@ -64,6 +66,7 @@ pub fn run() {
             release_book_lock,
             misspellings,
             spelling_suggestions,
+            clipboard_contents,
             launch_books
         ])
         .on_window_event(|window, event| {
