@@ -31,6 +31,7 @@ import { reportFailure } from "./failures";
 import { spellingSuggestions } from "./storage";
 import { FontChoice, useAvailableFonts } from "./FontChoice.tsx";
 import ContextMenu from "./ContextMenu.tsx";
+import { addsOnlyAClosingLine } from "./sceneText.ts";
 import { smartPunctuation } from "./smartQuotes.ts";
 
 type SceneEditorProps = {
@@ -105,11 +106,15 @@ export default function SceneEditor({
         },
       },
     },
-    onUpdate: ({ editor: current }) => {
+    onUpdate: ({ editor: current, transaction }) => {
       clearFindHighlights();
       const parsed = parseEditorDoc(current.getJSON());
       if (!parsed) {
         reportFailure("This scene could not be recorded.", "This scene could not be recorded.");
+        return;
+      }
+      if (!transaction.docChanged && published.current && addsOnlyAClosingLine(published.current, parsed)) {
+        // The editor puts an empty line after a closing list as soon as the scene opens. Nobody typed that.
         return;
       }
       published.current = parsed;

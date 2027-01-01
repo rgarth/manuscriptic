@@ -25,7 +25,7 @@ import {
   type ProjectFile,
 } from "./model/project.ts";
 import { projectFromImport } from "./importedBook.ts";
-import { decodeScene, encodeScene } from "./sceneText.ts";
+import { addsOnlyAClosingLine, decodeScene, encodeScene } from "./sceneText.ts";
 
 const marked: EditorDoc = {
   type: "doc",
@@ -61,6 +61,17 @@ const marked: EditorDoc = {
 
 test("a scene keeps its marks, lists, and a literal bracket", () => {
   assert.deepEqual(decodeScene(encodeScene(marked)), marked);
+});
+
+test("an empty line after a closing list is told apart from a change to the words", () => {
+  const ended: EditorDoc = { type: "doc", content: [...marked.content, { type: "paragraph" }] };
+  assert.equal(addsOnlyAClosingLine(marked, ended), true);
+  assert.equal(addsOnlyAClosingLine(marked, marked), false);
+  const quoted = (mark: string): EditorDoc => ({
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text: `She said ${mark}allo there.` }] }],
+  });
+  assert.equal(addsOnlyAClosingLine(quoted("\u2018"), quoted("\u2019")), false, "a corrected apostrophe is a change");
 });
 
 test("a paragraph keeps an alignment and inherits when it has none", () => {

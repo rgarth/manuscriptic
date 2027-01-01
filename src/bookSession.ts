@@ -1,10 +1,8 @@
 import {
   bookAt,
-  bookFromFiles,
   deleteSnapshot,
   emptyHistory,
   filesForBook,
-  historyFromFiles,
   sceneAt,
   takeSnapshot,
   withHistory,
@@ -42,15 +40,6 @@ export type BookRestore =
 export type SceneRestore =
   | { kind: "notice"; message: string }
   | { kind: "ready"; project: ProjectFile };
-
-export function bookFromArchive(files: BookFiles): OpenBook {
-  const history = historyFromFiles(files);
-  const project = bookFromFiles(files);
-  if (!history || !project) {
-    throw new Error("That book could not be read.");
-  }
-  return { project, history };
-}
 
 export function importedBook(project: ProjectFile): NewBook | null {
   const title = project.title.trim();

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  bookFromArchive,
   filesToSave,
   importReplaceQuestion,
   newBook,
@@ -9,7 +8,7 @@ import {
   restoredBook,
   restoredScene,
 } from "./bookSession.ts";
-import { emptyHistory, filesForBook } from "./bookArchive.ts";
+import { bookFromFiles, emptyHistory, filesForBook, historyFromFiles } from "./bookArchive.ts";
 import { menuCommand } from "./menuCommand.ts";
 import type { EditorDoc } from "./model/editorDoc.ts";
 import { addLeaf } from "./model/binder.ts";
@@ -23,9 +22,11 @@ test("a named book is a file, and a blank name is refused", () => {
   assert.equal(created?.title, "Act/One: Dawn");
   assert.equal(created?.fileName, "Act One Dawn.manuscriptic");
   assert.equal(created?.history.snapshots.length, 0);
-  const opened = bookFromArchive(created?.files ?? {});
-  assert.equal(opened.project.title, "Act/One: Dawn");
-  assert.deepEqual(filesToSave(opened.project, opened.history)["binder.json"], created?.files["binder.json"]);
+  const project = bookFromFiles(created?.files ?? {});
+  const history = historyFromFiles(created?.files ?? {});
+  assert.ok(project && history);
+  assert.equal(project.title, "Act/One: Dawn");
+  assert.deepEqual(filesToSave(project, history)["binder.json"], created?.files["binder.json"]);
 });
 
 test("an unchanged book does not grow a snapshot, and a rename does", () => {

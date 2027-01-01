@@ -120,6 +120,36 @@ export function withHistory(files: BookFiles, history: BookHistory): BookFiles {
   };
 }
 
+/**
+ * True when two copies hold the same words, structure and settings. Which scene is selected and which folders
+ * are open is not a change to the book, and neither are its snapshots.
+ */
+export function sameWriting(left: BookFiles, right: BookFiles): boolean {
+  const before = withoutHistory(left);
+  const after = withoutHistory(right);
+  const names = Object.keys(after);
+  return (
+    names.length === Object.keys(before).length &&
+    names.every((name) => before[name] === after[name] || (name === binderPath && sameBinder(before[name], after[name])))
+  );
+}
+
+function sameBinder(left: string | undefined, right: string | undefined): boolean {
+  if (left === undefined || right === undefined) {
+    return false;
+  }
+  try {
+    return binderWithoutView(left) === binderWithoutView(right);
+  } catch {
+    return false;
+  }
+}
+
+function binderWithoutView(text: string): string {
+  const { view: _view, ...binder } = JSON.parse(text) as Record<string, unknown>;
+  return JSON.stringify(binder);
+}
+
 export type BookPatch = {
   files: BookFiles;
   keep: string[];
@@ -186,7 +216,11 @@ export function takeSnapshot(
   at: number,
   id: string,
 ): BookHistory {
-  const changes = diffFiles(replay(history), files);
+  const latest = replay(history);
+  if (kind === "auto" && sameWriting(latest, files)) {
+    return history;
+  }
+  const changes = diffFiles(latest, files);
   if (changes.length === 0) {
     return history;
   }

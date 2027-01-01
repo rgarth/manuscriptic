@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { BookLock } from "./bookLock.ts";
+import type { CloudCopy } from "./cloudCopy.ts";
 import type { BookStamp } from "./diskWatch.ts";
 
 export function listFonts(): Promise<string[]> {
@@ -20,6 +21,14 @@ export function readBook(path: string): Promise<Record<string, string>> {
 
 export function bookStamp(path: string): Promise<BookStamp | null> {
   return invoke<BookStamp | null>("book_stamp", { path });
+}
+
+export function cloudCopy(path: string): Promise<CloudCopy> {
+  return invoke<CloudCopy>("cloud_copy", { path });
+}
+
+export function fetchCloudCopy(path: string): Promise<void> {
+  return invoke("fetch_cloud_copy", { path });
 }
 
 export function readScrivener(path: string): Promise<{

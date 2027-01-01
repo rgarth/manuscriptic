@@ -124,10 +124,11 @@ export function createBookLock(actions: LockActions) {
         }
         return;
       }
+      // Cleared first, so that anything the reload has to say stays on screen.
+      actions.showNotice(null);
       await actions.reload(bookPath);
       if (apply({ name: "reloaded" }).effect === "saved") {
         actions.setSaved();
-        actions.showNotice(null);
       }
     } catch (error: unknown) {
       if (apply({ name: "failed" }).effect === "failed") {

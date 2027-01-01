@@ -3,18 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import {
   bookFromFiles,
   emptyHistory,
-  filesForBook,
   historyFile,
-  historyFromFiles,
-  planSave,
-  rememberSave,
-  withHistory,
   type BookFiles,
   type BookHistory,
-  type DiskHistory,
 } from "./bookArchive";
 import {
-  bookFromArchive,
   filesToSave,
   importedBook,
   importReplaceQuestion,
@@ -27,7 +20,6 @@ import {
 import {
   keptNotice,
   reloadedNotice,
-  diskVerdict,
   sameStamp,
   settleStep,
   slept,
@@ -35,6 +27,7 @@ import {
   watchEveryMs,
   type BookStamp,
 } from "./diskWatch";
+import { bringFromCloud, conflictNotice, waitForNewest } from "./cloudCopy";
 import { failureMessage } from "./failures";
 import { createBookLock, heldElsewhere } from "./bookLock";
 import {
@@ -50,13 +43,14 @@ import { createFontRemap, type FontRemapPending } from "./fontRemap.ts";
 import { findNode, firstDocumentId, openFolders, setView, type ProjectFile } from "./model/project";
 import { pickNovelSaveAs, pickNovelToOpen, pickScrivenerProject, resolveDirectory } from "./novelFile";
 import { projectFromScrivener, scrivenerTitle } from "./scrivener/import";
+import { createSavedCopy, type BookRead } from "./savedCopy";
+import { readSnapshots } from "./snapshotRead";
 import {
   bookIsOpen,
   bookStamp,
   fileExists,
   raiseBookWindow,
   readBook,
-  readHistory,
   readScrivener,
   writeBook,
 } from "./storage";
@@ -64,7 +58,13 @@ import { clearBookQuery, openBookWindow, tauriAvailable } from "./windows";
 
 export type SaveState = "saved" | "dirty" | "saving" | "error";
 
+/** Why a book is read-only for the moment: making sure of the file after waking, or waiting for iCloud. */
+export type Checking = "waking" | "cloud";
+
 type Notice = (error: unknown, fallback?: string) => void;
+
+/** What a look at the book file found: whether it was the copy this window expected, and anything to tell the writer. */
+type DiskCheck = { expected: boolean; notice: string | null };
 
 export function useBookFile(showNotice: Notice) {
   const [project, setProject] = useState<ProjectFile | null>(null);
@@ -75,7 +75,7 @@ export function useBookFile(showNotice: Notice) {
   const [history, setHistory] = useState<BookHistory | null>(null);
   const [answerImportMatter, setAnswerImportMatter] = useState<((choice: boolean | null) => void) | null>(null);
   const [fontRemap, setFontRemap] = useState<FontRemapPending | null>(null);
-  const [checking, setChecking] = useState(false);
+  const [checking, setChecking] = useState<Checking | null>(null);
 
   const skipNextSave = useRef(true);
   const generation = useRef(0);
@@ -84,12 +84,10 @@ export function useBookFile(showNotice: Notice) {
   const projectRef = useRef<ProjectFile | null>(null);
   const filePathRef = useRef<string | null>(null);
   const historyRef = useRef<BookHistory | null>(null);
-  const storedFiles = useRef<BookFiles | null>(null);
-  const disk = useRef<DiskHistory>({ phase: "absent" });
+  const savedCopy = useRef(createSavedCopy()).current;
   const fileBusy = useRef(false);
-  const stamp = useRef<BookStamp | null>(null);
   const lastLook = useRef(Date.now());
-  const checkingRef = useRef(false);
+  const hold = useRef<{ reason: Checking } | null>(null);
   const noticeRef = useRef(showNotice);
   noticeRef.current = showNotice;
   const api = useRef({
@@ -122,26 +120,19 @@ export function useBookFile(showNotice: Notice) {
       notice: (error, fallback) => noticeRef.current(error, fallback),
       currentPath: () => filePathRef.current,
       currentProject: () => projectRef.current,
-      historySettled: () => disk.current.phase !== "unread",
+      historySettled: () => !savedCopy.snapshotsPending(),
       applyProject: (next) => setProject(next),
       setPending: setFontRemap,
     });
   }
   const fontRemapCtl = fonts.current;
 
-  function filesForSave(current: ProjectFile, bookHistory: BookHistory): BookFiles {
-    const pages = filesForBook(current);
-    const onDisk = disk.current;
-    if (onDisk.phase === "ready" && bookHistory === onDisk.history) {
-      return { ...pages, [historyFile]: onDisk.text };
+  /** Says everything at once, because a second notice would take the place of the first. */
+  function tell(...messages: (string | null)[]) {
+    const said = joined(...messages);
+    if (said) {
+      noticeRef.current(said);
     }
-    return withHistory(pages, bookHistory);
-  }
-
-  function rememberDisk(files: BookFiles, bookHistory: BookHistory) {
-    storedFiles.current = files;
-    const text = files[historyFile];
-    disk.current = text !== undefined ? { phase: "ready", history: bookHistory, text } : { phase: "absent" };
   }
 
   async function stampOf(path: string): Promise<BookStamp | null> {
@@ -153,10 +144,6 @@ export function useBookFile(showNotice: Notice) {
     } catch {
       return null;
     }
-  }
-
-  async function noteStamp(path: string) {
-    stamp.current = await stampOf(path);
   }
 
   /** Runs a disk task in turn with saves, so a window never mistakes its own save for someone else's. */
@@ -172,68 +159,119 @@ export function useBookFile(showNotice: Notice) {
   function hasUnsavedEdits(): boolean {
     const current = projectRef.current;
     const bookHistory = historyRef.current;
-    if (!current || !bookHistory) {
-      return false;
-    }
-    return planSave(storedFiles.current, filesForSave(current, bookHistory), disk.current).rewrite;
+    return current !== null && bookHistory !== null && savedCopy.edited(current, bookHistory);
   }
 
   /**
    * Compares the book on disk with the copy this window last read or wrote. When another computer has
    * replaced it, a window with nothing unsaved shows the newer copy. A window with unsaved edits keeps
    * them as a snapshot in the newer copy before showing it, so neither computer's work is lost.
-   * Returns true when the book on disk was the one this window expected.
    */
-  async function matchDisk(path: string, force = false): Promise<boolean> {
-    if (!tauriAvailable() || filePathRef.current !== path || disk.current.phase === "unread") {
-      return true;
+  async function matchDisk(path: string, force = false): Promise<DiskCheck> {
+    const asExpected = { expected: true, notice: null };
+    if (!tauriAvailable() || filePathRef.current !== path || savedCopy.snapshotsPending()) {
+      return asExpected;
     }
     const seen = await stampOf(path);
-    if (seen === null || (!force && sameStamp(seen, stamp.current))) {
-      return true;
+    if (seen === null || (!force && sameStamp(seen, savedCopy.stamp()))) {
+      return asExpected;
     }
-    const opened = await readWholeBook(path);
+    const { warning, ...opened } = await readWholeBook(path);
     if (filePathRef.current !== path) {
-      return true;
+      return asExpected;
     }
     const current = projectRef.current;
     const bookHistory = historyRef.current;
-    const verdict = diskVerdict(storedFiles.current, opened.files, hasUnsavedEdits());
+    const verdict = savedCopy.compare(opened.files, hasUnsavedEdits());
     if (verdict === "same") {
-      stamp.current = seen;
-      return true;
+      savedCopy.stamped(seen);
+      return { expected: true, notice: warning };
     }
     if (verdict === "history") {
+      savedCopy.stamped(seen);
+      if (warning) {
+        // The writing is the same and the snapshots are no use, so this window's copy is still the one to save.
+        savedCopy.snapshotsDamaged();
+        return { expected: true, notice: warning };
+      }
       // Only the snapshots changed elsewhere. Take them, and keep any edits made here for the next save.
-      rememberDisk(opened.files, opened.history);
-      stamp.current = seen;
-      historyRef.current = opened.history;
-      setHistory(opened.history);
-      return false;
+      takeHistory(opened.history, opened.files[historyFile] ?? null);
+      return { expected: false, notice: null };
     }
     if (!force && bookLock.lost()) {
-      return false;
+      return { expected: false, notice: null };
     }
     if (verdict === "reload" || !current || !bookHistory) {
       cancelSave();
-      rememberDisk(opened.files, opened.history);
-      stamp.current = seen;
-      showBook(opened.project, path, opened.history);
+      savedCopy.opened(opened, seen);
+      showBook(opened, path);
       noteSaved();
-      noticeRef.current(reloadedNotice);
-      return false;
+      return { expected: false, notice: joined(reloadedNotice, warning) };
     }
     const at = Date.now();
-    const kept = recordedSnapshot(opened.history, current, "manual", at, crypto.randomUUID()) ?? opened.history;
-    const files = filesToSave(opened.project, kept);
+    const history = recordedSnapshot(opened.history, current, "manual", at, crypto.randomUUID()) ?? opened.history;
+    const kept = { project: opened.project, history, files: filesToSave(opened.project, history) };
     cancelSave();
-    await writeBook(path, files, [], true);
-    rememberDisk(files, kept);
-    await noteStamp(path);
-    showBook(opened.project, path, kept);
+    await writeBook(path, kept.files, [], true);
+    savedCopy.opened(kept, await stampOf(path));
+    showBook(kept, path);
     noteSaved();
-    noticeRef.current(keptNotice(new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })));
-    return false;
+    const when = new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    return { expected: false, notice: joined(keptNotice(when), warning) };
+  }
+
+  /** Brings this window in line with the disk and says what changed. True when the disk held what was expected. */
+  async function checkDisk(path: string, force = false): Promise<boolean> {
+    const { expected, notice } = await matchDisk(path, force);
+    tell(notice);
+    return expected;
+  }
+
+  function lookAtDisk(path: string) {
+    void serial(() => checkDisk(path)).catch((error: unknown) => {
+      noticeRef.current(error, "Could not check the book on disk.");
+    });
+  }
+
+  function endHold() {
+    hold.current = null;
+    setChecking(null);
+  }
+
+  /**
+   * Keeps the book read-only until `wait` is over, then shows the copy on disk if it is a newer one. `wait` is told
+   * when the hold no longer matters because the book was closed. What there is to say is left to the caller.
+   */
+  async function holdReadOnly(
+    path: string,
+    reason: Checking,
+    wait: (held: () => boolean) => Promise<void>,
+  ): Promise<DiskCheck> {
+    const mine = { reason };
+    hold.current = mine;
+    lastLook.current = Date.now();
+    setChecking(reason);
+    let check: DiskCheck;
+    try {
+      await wait(() => hold.current === mine && filePathRef.current === path);
+      check = await serial(() => matchDisk(path));
+    } catch (error: unknown) {
+      check = { expected: false, notice: failureMessage(error, "Could not check the book on disk.") };
+    }
+    lastLook.current = Date.now();
+    if (hold.current === mine) {
+      endHold();
+    }
+    if (filePathRef.current !== path || hold.current) {
+      return check;
+    }
+    if (!hasUnsavedEdits()) {
+      noteSaved();
+    } else if (check.expected) {
+      // Edits made before the hold, on the copy that is still the latest.
+      void enqueueSave(generation.current);
+    }
+    return check;
   }
 
   /**
@@ -241,35 +279,21 @@ export function useBookFile(showNotice: Notice) {
    * sync service has a chance to bring a newer copy before anything typed here can be saved over it.
    */
   async function checkAfterWake(path: string) {
-    if (checkingRef.current) {
+    if (hold.current) {
       return;
     }
-    checkingRef.current = true;
-    lastLook.current = Date.now();
-    setChecking(true);
-    let expected = false;
-    try {
+    const { notice } = await holdReadOnly(path, "waking", async () => {
       let settling = startSettling(Date.now(), await stampOf(path));
       for (;;) {
         await new Promise((resolve) => window.setTimeout(resolve, 1_000));
         const step = settleStep(settling, Date.now(), await stampOf(path));
         settling = step.settling;
         if (step.done) {
-          break;
+          return;
         }
       }
-      expected = await serial(() => matchDisk(path));
-    } catch (error: unknown) {
-      noticeRef.current(error, "Could not check the book on disk.");
-    } finally {
-      lastLook.current = Date.now();
-      checkingRef.current = false;
-      setChecking(false);
-    }
-    if (expected && filePathRef.current === path && hasUnsavedEdits()) {
-      // Edits made before the lid closed, on the copy that is still the latest.
-      void enqueueSave(generation.current);
-    }
+    });
+    tell(notice);
   }
 
   function enqueueSave(saveGeneration: number): Promise<void> {
@@ -287,7 +311,7 @@ export function useBookFile(showNotice: Notice) {
       noticeRef.current(heldElsewhere);
       return Promise.resolve();
     }
-    if (checkingRef.current) {
+    if (hold.current) {
       return Promise.resolve();
     }
     if (tauriAvailable() && slept(lastLook.current, Date.now())) {
@@ -295,12 +319,8 @@ export function useBookFile(showNotice: Notice) {
       void checkAfterWake(path);
       return Promise.resolve();
     }
-    const started = disk.current;
-    const next = filesForSave(current, bookHistory);
-    const patch = planSave(storedFiles.current, next, started);
-    if (!patch.rewrite) {
-      setSaveState("saved");
-      setSaveError(null);
+    if (!savedCopy.edited(current, bookHistory)) {
+      noteSaved();
       return Promise.resolve();
     }
     setSaveState("saving");
@@ -311,14 +331,16 @@ export function useBookFile(showNotice: Notice) {
       if (!(await bookLock.stillOurs(path))) {
         throw new Error(heldElsewhere);
       }
-      if (!(await matchDisk(path))) {
+      if (!(await checkDisk(path))) {
         return;
       }
-      await writeBook(path, patch.files, patch.keep, true);
-      await noteStamp(path);
-      const remembered = rememberSave(storedFiles.current, next, started, disk.current, bookHistory);
-      storedFiles.current = remembered.files;
-      disk.current = remembered.disk;
+      // Planned only now, because looking at the disk can change what has to be written.
+      // The snapshots may have finished loading since this save was queued, and the ones it started with were a stand-in.
+      const save = savedCopy.plan(current, historyRef.current ?? bookHistory);
+      if (save.patch.rewrite) {
+        await writeBook(path, save.patch.files, save.patch.keep, true);
+      }
+      savedCopy.saved(save, await stampOf(path));
       if (saveGeneration !== generation.current) {
         throw new Error("Save was superseded.");
       }
@@ -384,6 +406,13 @@ export function useBookFile(showNotice: Notice) {
     );
   }
 
+  /** Shows snapshots read from disk. They are already saved, so they are not an edit. */
+  function takeHistory(loaded: BookHistory, text: string | null) {
+    savedCopy.snapshotsRead(loaded, text);
+    historyRef.current = loaded;
+    setHistory(loaded);
+  }
+
   function rememberThisBook(path: string) {
     try {
       rememberRecentBook(localStorage, path);
@@ -392,7 +421,7 @@ export function useBookFile(showNotice: Notice) {
     }
   }
 
-  function showBook(next: ProjectFile, path: string, bookHistory: BookHistory) {
+  function showBook({ project: next, history: bookHistory }: Pick<BookRead, "project" | "history">, path: string) {
     if (pendingSave.current !== null) {
       window.clearTimeout(pendingSave.current);
       pendingSave.current = null;
@@ -431,12 +460,11 @@ export function useBookFile(showNotice: Notice) {
 
   function dropBook() {
     cancelSave();
+    endHold();
     fontRemapCtl.invalidate();
     historyRef.current = null;
     filePathRef.current = null;
-    storedFiles.current = null;
-    stamp.current = null;
-    disk.current = { phase: "absent" };
+    savedCopy.closed();
     setHistory(null);
     setFilePath(null);
     setProject(null);
@@ -445,60 +473,51 @@ export function useBookFile(showNotice: Notice) {
     setSaveError(null);
   }
 
-  async function readWholeBook(path: string) {
+  async function readPages(path: string): Promise<{ files: BookFiles; project: ProjectFile }> {
     const files = await readBook(path);
-    const text = await readHistory(path);
-    const all = text == null ? files : { ...files, [historyFile]: text };
-    return { ...bookFromArchive(all), files: all };
+    const project = bookFromFiles(files);
+    if (!project) {
+      throw new Error("That book could not be read.");
+    }
+    return { files, project };
+  }
+
+  async function readWholeBook(path: string): Promise<BookRead & { warning: string | null }> {
+    const { files: pages, project } = await readPages(path);
+    const ours = savedCopy.snapshotsPending() ? null : historyRef.current;
+    const { history, text, warning } = await readSnapshots(path, pages, ours);
+    return { project, history, files: text === null ? pages : { ...pages, [historyFile]: text }, warning };
   }
 
   async function reloadSavedBook(path: string) {
     if (hasUnsavedEdits()) {
       // Taking the lock back must not throw away what was typed here. Keep it, as a snapshot if the book moved on.
-      if (await matchDisk(path, true)) {
+      if (await checkDisk(path, true)) {
         window.setTimeout(() => void enqueueSave(generation.current), 0);
       }
       await fontRemapCtl.settle(path);
       return;
     }
     const seen = await stampOf(path);
-    const opened = await readWholeBook(path);
+    const { warning, ...opened } = await readWholeBook(path);
     if (filePathRef.current !== path) {
       return;
     }
-    rememberDisk(opened.files, opened.history);
-    stamp.current = seen;
-    showBook(opened.project, path, opened.history);
+    savedCopy.opened(opened, seen);
+    showBook(opened, path);
+    tell(warning);
     await fontRemapCtl.settle(path);
   }
 
-  async function attachHistory(path: string) {
-    try {
-      const text = await readHistory(path);
-      if (filePathRef.current !== path) {
-        return;
-      }
-      if (text == null) {
-        disk.current = { phase: "absent" };
-        return;
-      }
-      const loaded = historyFromFiles({ ...(storedFiles.current ?? {}), [historyFile]: text });
-      if (!loaded) {
-        throw new Error("That book could not be read.");
-      }
-      if (filePathRef.current !== path) {
-        return;
-      }
-      storedFiles.current = { ...(storedFiles.current ?? {}), [historyFile]: text };
-      disk.current = { phase: "ready", history: loaded, text };
-      skipNextSave.current = true;
-      historyRef.current = loaded;
-      setHistory(loaded);
-    } finally {
-      if (filePathRef.current === path && disk.current.phase === "unread") {
-        disk.current = { phase: "absent" };
-      }
+  /** Reads the snapshots of a book that is already on screen. Returns anything there is to tell the writer about them. */
+  async function attachHistory(path: string, pages: BookFiles): Promise<string | null> {
+    const { history: loaded, text, warning } = await readSnapshots(path, pages, null);
+    if (filePathRef.current !== path || !savedCopy.snapshotsPending()) {
+      return null;
     }
+    skipNextSave.current = true;
+    takeHistory(loaded, text);
+    return warning;
   }
 
   async function loadBook(path: string) {
@@ -506,23 +525,39 @@ export function useBookFile(showNotice: Notice) {
       setReady(true);
       return;
     }
-    const seen = await stampOf(path);
-    const files = await readBook(path);
-    const opened = bookFromFiles(files);
-    if (!opened) {
-      throw new Error("That book could not be read.");
-    }
-    const pending = emptyHistory(files);
-    disk.current = { phase: "unread" };
-    storedFiles.current = files;
-    stamp.current = seen;
-    showBook(opened, path, pending);
-    bookLock.held();
     try {
-      await attachHistory(path);
+      await openLockedBook(path);
     } catch (error: unknown) {
-      noticeRef.current(error, "Could not read the book's history.");
+      if (filePathRef.current !== path) {
+        await bookLock.release(path);
+      }
+      throw error;
     }
+  }
+
+  async function openLockedBook(path: string) {
+    let cloud = await bringFromCloud(path, noticeRef.current);
+    const seen = await stampOf(path);
+    const pages = await readPages(path);
+    const opened = { ...pages, history: emptyHistory(pages.files) };
+    savedCopy.openedPages(opened, seen);
+    showBook(opened, path);
+    bookLock.held();
+    const snapshots = attachHistory(path, pages.files);
+    let check: DiskCheck = { expected: true, notice: null };
+    if (cloud?.state === "older") {
+      const older = cloud;
+      check = await holdReadOnly(path, "cloud", async (held) => {
+        await snapshots;
+        cloud = await waitForNewest(path, older, held);
+      });
+    }
+    const warning = await snapshots;
+    if (filePathRef.current !== path) {
+      return;
+    }
+    // A newer copy brought its own snapshots, so a warning about the older copy's no longer holds.
+    tell(check.notice, check.expected ? warning : null, cloud?.conflict ? conflictNotice : null);
     await fontRemapCtl.settle(path);
   }
 
@@ -548,9 +583,8 @@ export function useBookFile(showNotice: Notice) {
     if (!(await bookLock.ensure(path))) {
       return;
     }
-    rememberDisk(created.files, created.history);
-    await noteStamp(path);
-    showBook(created.project, path, created.history);
+    savedCopy.opened(created, await stampOf(path));
+    showBook(created, path);
     bookLock.held();
     await fontRemapCtl.settle(path);
   }
@@ -638,7 +672,11 @@ export function useBookFile(showNotice: Notice) {
   function recordSnapshot(kind: "manual" | "auto") {
     const current = projectRef.current;
     const bookHistory = historyRef.current;
-    if (!current || !bookHistory || !filePathRef.current || disk.current.phase === "unread" || bookLock.lost()) {
+    if (!current || !bookHistory || !filePathRef.current || savedCopy.snapshotsPending() || bookLock.lost()) {
+      return;
+    }
+    if (kind === "auto" && !savedCopy.changedHere(current, bookHistory)) {
+      // Nobody has changed this book in this window, so the timer must not be what writes it.
       return;
     }
     const next = recordedSnapshot(bookHistory, current, kind, Date.now(), crypto.randomUUID());
@@ -762,7 +800,7 @@ export function useBookFile(showNotice: Notice) {
     }
     fileBusy.current = true;
     try {
-      if (disk.current.phase === "unread" || !historyRef.current) {
+      if (savedCopy.snapshotsPending() || !historyRef.current) {
         noticeRef.current("This book is still opening.");
         return;
       }
@@ -781,8 +819,7 @@ export function useBookFile(showNotice: Notice) {
       if (previous && previous !== path) {
         await bookLock.release(previous);
       }
-      rememberDisk(files, historyRef.current);
-      await noteStamp(path);
+      savedCopy.savedAs(files, historyRef.current, await stampOf(path));
       filePathRef.current = path;
       skipNextSave.current = true;
       setFilePath(path);
@@ -817,12 +854,9 @@ export function useBookFile(showNotice: Notice) {
         void checkAfterWake(filePath);
         return;
       }
-      if (checkingRef.current) {
-        return;
+      if (!hold.current) {
+        lookAtDisk(filePath);
       }
-      void serial(() => matchDisk(filePath)).catch((error: unknown) => {
-        noticeRef.current(error, "Could not check the book on disk.");
-      });
     }, watchEveryMs);
     return () => window.clearInterval(timer);
   }, [filePath]);
@@ -879,13 +913,11 @@ export function useBookFile(showNotice: Notice) {
     onWindowFocus() {
       bookLock.onFocus();
       const path = filePathRef.current;
-      if (path && !checkingRef.current) {
+      if (path && !hold.current) {
         if (slept(lastLook.current, Date.now())) {
           void checkAfterWake(path);
         } else {
-          void serial(() => matchDisk(path)).catch((error: unknown) => {
-            noticeRef.current(error, "Could not check the book on disk.");
-          });
+          lookAtDisk(path);
         }
       }
     },
@@ -906,4 +938,8 @@ function confirmImportReplace(path: string): Promise<boolean> {
     okLabel: "Replace",
     cancelLabel: "Cancel",
   });
+}
+
+function joined(...messages: (string | null)[]): string | null {
+  return messages.filter((message) => message !== null).join(" ") || null;
 }

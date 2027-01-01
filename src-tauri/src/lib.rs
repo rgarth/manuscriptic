@@ -1,6 +1,7 @@
 mod book_file;
 mod book_lock;
 mod clipboard;
+mod cloud_copy;
 mod documents;
 mod fonts;
 mod open_file;
@@ -23,6 +24,7 @@ use book_lock::{holds_book, reserve_book};
 use documents::documents_directory;
 use fonts::{list_fonts, read_font};
 use clipboard::clipboard_contents;
+use cloud_copy::{cloud_copy, fetch_cloud_copy};
 use spellcheck::{misspellings, spelling_suggestions};
 use tauri::Manager;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
@@ -52,6 +54,8 @@ pub fn run() {
             documents_directory,
             read_book,
             book_stamp,
+            cloud_copy,
+            fetch_cloud_copy,
             read_history,
             write_book,
             write_export,

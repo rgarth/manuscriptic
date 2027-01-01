@@ -13,7 +13,7 @@ import { pageKey } from "./menuPlan";
 import { removal } from "./model/binder";
 import { leafAction } from "./model/project";
 import { launchBooks } from "./storage";
-import { useBookFile } from "./useBookFile";
+import { useBookFile, type Checking } from "./useBookFile";
 import { useNotice } from "./useNotice";
 import { bookQuery, tauriAvailable, windowClose } from "./windows";
 import "./App.css";
@@ -33,7 +33,7 @@ export default function App() {
 
   const file = useBookFile(showNotice);
   const project = file.project;
-  const checking = useRef(false);
+  const checking = useRef<Checking | null>(null);
   checking.current = file.checking;
 
   useEffect(() => {
@@ -400,7 +400,7 @@ export default function App() {
 
   return (
     <>
-      <div className="desk-frame" inert={file.checking}>
+      <div className="desk-frame" inert={file.checking !== null}>
       <Desk
       project={project}
       history={file.history}
@@ -424,18 +424,23 @@ export default function App() {
       onDeleteSnapshot={file.removeSnapshot}
     />
       </div>
-      {file.checking ? <CheckingDialog /> : null}
+      {file.checking ? <CheckingDialog reason={file.checking} /> : null}
       {importMatter}
       {fontRemap}
     </>
   );
 }
 
-function CheckingDialog() {
+const checkingMessages: Record<Checking, string> = {
+  waking: "Checking this is the latest copy of the book. It will open for editing in a moment.",
+  cloud: "iCloud has a newer version of this book. It will open for editing once that has downloaded.",
+};
+
+function CheckingDialog({ reason }: { reason: Checking }) {
   return (
     <div className="dialog-backdrop">
       <div className="dialog" role="alertdialog" aria-modal="true" aria-label="Checking the book">
-        <p>Checking this is the latest copy of the book. It will open for editing in a moment.</p>
+        <p>{checkingMessages[reason]}</p>
       </div>
     </div>
   );

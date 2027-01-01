@@ -38,7 +38,8 @@ fn stamp_of(path: &Path) -> Option<BookStamp> {
     Some(BookStamp { modified, size: meta.len() })
 }
 
-#[tauri::command]
+/// Off the main thread, because reading a book that is only in iCloud waits for it to download.
+#[tauri::command(async)]
 pub fn read_book(path: String) -> Result<BTreeMap<String, String>, String> {
     let file = File::open(&path).map_err(|err| err.to_string())?;
     let mut archive = ZipArchive::new(file).map_err(|err| err.to_string())?;
@@ -67,7 +68,7 @@ pub fn read_book(path: String) -> Result<BTreeMap<String, String>, String> {
     Ok(files)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_history(path: String) -> Result<Option<String>, String> {
     let file = File::open(&path).map_err(|err| err.to_string())?;
     let mut archive = ZipArchive::new(file).map_err(|err| err.to_string())?;

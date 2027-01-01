@@ -19,6 +19,11 @@ export function encodeScene(doc: EditorDoc): string {
   return `${doc.content.map((block) => encodeBlock(block)).join("\n")}\n`;
 }
 
+/** True when the only difference is one empty paragraph at the end of the scene. */
+export function addsOnlyAClosingLine(before: EditorDoc, after: EditorDoc): boolean {
+  return encodeScene(after) === `${encodeScene(before)}p\n`;
+}
+
 export function decodeScene(text: string): EditorDoc | null {
   const lines = text.endsWith("\n") ? text.slice(0, -1).split("\n") : text.split("\n");
   if (text === "") {
